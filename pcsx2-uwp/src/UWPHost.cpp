@@ -167,6 +167,8 @@ static winrt::com_ptr<ISwapChainPanelNative> s_hub_xaml_panel;
 // Set by the UI thread before the embedded CPU thread starts. The Hub owns
 // the library and fullscreen surface; idle engine UI must not take them over.
 static std::atomic_bool s_hub_embedded{false};
+// Overrides belong to Jadyx profiles, not to the persisted native base INI.
+static bool s_jadyx_settings_overlay = false;
 static std::atomic<UWPHost::EmbeddedBootState> s_hub_boot_state{UWPHost::EmbeddedBootState::Idle};
 static CoreUI::CoreWindow::Activated_revoker s_window_activated;
 static CoreUI::CoreWindow::Closed_revoker s_window_closed_event;
@@ -823,6 +825,7 @@ void Host::OnCaptureStopped()
 bool UWPHost::InitializeConfig()
 {
 	s_config_initialized = false;
+	s_jadyx_settings_overlay = false;
 	const auto ReportError = [](std::string_view message) {
 		// Reuse Qt's translation for the startup error title.
 		Host::ReportErrorAsync(TRANSLATE_SV("QtHost", "Startup Error"), message);
@@ -889,9 +892,12 @@ bool UWPHost::InitializeConfig()
 	// No existing INI, BIOS, card or state is replaced by the frontend.
 	if (s_hub_embedded.load(std::memory_order_acquire))
 	{
-		INISettingsInterface jadyx_settings(Path::Combine(EmuFolders::DataRoot, "jadyx-ps2.ini"));
+		const auto session_path = Path::Combine(EmuFolders::DataRoot, "jadyx-ps2-session.ini");
+		const bool session_exists = FileSystem::FileExists(session_path.c_str());
+		INISettingsInterface jadyx_settings(session_exists ? session_path : Path::Combine(EmuFolders::DataRoot, "jadyx-ps2.ini"));
 		if (jadyx_settings.Load())
 		{
+			s_jadyx_settings_overlay = true;
 			int resolution = 0, vsync = -1;
 			if (jadyx_settings.GetIntValue("Graphics", "Resolution", &resolution) &&
 				resolution >= 1 && resolution <= 3)
@@ -940,6 +946,26 @@ bool UWPHost::InitializeConfig()
 			apply_pad_percent("Deadzone", "Deadzone", 50);
 			apply_pad_percent("VibrationLarge", "LargeMotorScale", 100);
 			apply_pad_percent("VibrationSmall", "SmallMotorScale", 100);
+			// Same binding names as the native DualShock2 and SDL/XInput sources.
+			// Preserve the existing backend and player identity; never disable input.
+			const char* pad_keys[] = {"Cross","Circle","Square","Triangle","L1","R1","L2","R2","L3","R3","Select","Start","Up","Down","Left","Right","LUp","LDown","LLeft","LRight","RUp","RDown","RLeft","RRight"};
+			const char* sdl_bindings[] = {"FaceSouth","FaceEast","FaceWest","FaceNorth","LeftShoulder","RightShoulder","+LeftTrigger","+RightTrigger","LeftStick","RightStick","Back","Start","DPadUp","DPadDown","DPadLeft","DPadRight","-LeftY","+LeftY","-LeftX","+LeftX","-RightY","+RightY","-RightX","+RightX"};
+			const char* xinput_bindings[] = {"A","B","X","Y","LeftShoulder","RightShoulder","+LeftTrigger","+RightTrigger","LeftStick","RightStick","Back","Start","DPadUp","DPadDown","DPadLeft","DPadRight","-LeftY","+LeftY","-LeftX","+LeftX","-RightY","+RightY","-RightX","+RightX"};
+			static_assert(std::size(pad_keys) == std::size(sdl_bindings) && std::size(pad_keys) == std::size(xinput_bindings));
+			const bool use_xinput = s_base_settings_interface->GetStringValue("InputSources", "PreferredControllerSource", "SDL") == "XInput";
+			const bool source_enabled = s_base_settings_interface->GetBoolValue("InputSources", use_xinput ? "XInput" : "SDL", !use_xinput);
+			if (source_enabled && s_base_settings_interface->GetStringValue("Pad1", "Type", "DualShock2") == "DualShock2") {
+				const std::string prefix = use_xinput ? "XInput-0/" : "SDL-0/";
+				for (size_t i = 0; i < std::size(pad_keys); ++i) {
+					int binding = -1;
+					const auto key = std::string("Bind_") + pad_keys[i];
+					if (jadyx_settings.GetIntValue("Controls", key.c_str(), &binding) &&
+						binding >= 0 && static_cast<size_t>(binding) < std::size(pad_keys)) {
+						const std::string value = prefix + (use_xinput ? xinput_bindings[binding] : sdl_bindings[binding]);
+						s_base_settings_interface->SetStringValue("Pad1", pad_keys[i], value.c_str());
+					}
+				}
+			}
 
 			const auto safe_name = [](const std::string& name) {
 				return !name.empty() && name.size() <= 200 && name != "." &&
@@ -1029,6 +1055,9 @@ void UWPHost::SaveSettings()
 	s_settings_save_time.reset();
 	auto lock = Host::GetSettingsLock();
 	Error error;
+	// The native base file must not inherit one Jadyx game's overrides.
+	if (s_hub_embedded.load(std::memory_order_acquire) && s_jadyx_settings_overlay)
+		return;
 	if (s_base_settings_interface && s_base_settings_interface->IsDirty() && !s_base_settings_interface->Save(&error))
 		Console.ErrorFmt("Failed to save settings: {}", error.GetDescription());
 }
