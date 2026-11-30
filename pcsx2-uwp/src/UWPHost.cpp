@@ -18,6 +18,8 @@
 #include "pcsx2/MTGS.h"
 #include "pcsx2/SIO/Sio.h"
 #include "pcsx2/VMManager.h"
+#include "pcsx2/ps2/BiosTools.h"
+#include "pcsx2/SIO/Memcard/MemoryCardFile.h"
 
 #include "common/CrashHandler.h"
 #include "common/Error.h"
@@ -42,7 +44,9 @@
 #include <winrt/Windows.UI.ViewManagement.Core.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <future>
 #include <windows.ui.xaml.media.dxinterop.h>
 #include <dxgi1_2.h>
@@ -928,6 +932,54 @@ bool UWPHost::InitializeConfig()
 			apply_bool("Saves", "Slot1", "MemoryCards", "Slot1_Enable");
 			apply_bool("Saves", "Slot2", "MemoryCards", "Slot2_Enable");
 			apply_bool("Saves", "SaveOnShutdown", "EmuCore", "SaveStateOnShutdown");
+			const auto apply_pad_percent = [&](const char* key, const char* native_key, int max) {
+				int value = -1;
+				if (jadyx_settings.GetIntValue("Controls", key, &value) && value >= 0 && value <= max)
+					s_base_settings_interface->SetFloatValue("Pad1", native_key, static_cast<float>(value) / 100.0f);
+			};
+			apply_pad_percent("Deadzone", "Deadzone", 50);
+			apply_pad_percent("VibrationLarge", "LargeMotorScale", 100);
+			apply_pad_percent("VibrationSmall", "SmallMotorScale", 100);
+
+			const auto safe_name = [](const std::string& name) {
+				return !name.empty() && name.size() <= 200 && name != "." &&
+					name.find("..") == std::string::npos &&
+					name.find_first_of("/\\:<>\"|?*\r\n") == std::string::npos &&
+					std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32; });
+			};
+			// The Portal imports into the AppContainer's native default folders.
+			// A custom/USB folder is never changed or migrated implicitly.
+			const auto local_folder = [&](const char* key, const char* folder) {
+				const std::string configured = s_base_settings_interface->GetStringValue("Folders", key, folder);
+				return configured == folder || configured == Path::Combine(EmuFolders::DataRoot, folder);
+			};
+			const std::string bios = jadyx_settings.GetStringValue("System", "BiosFile", "");
+			if (safe_name(bios) && local_folder("Bios", "bios")) {
+				const auto path = Path::Combine(Path::Combine(EmuFolders::DataRoot, "bios"), bios);
+				u32 version, region;
+				std::string description, zone;
+				if (IsBIOS(path.c_str(), version, description, region, zone))
+					s_base_settings_interface->SetStringValue("Filenames", "BIOS", bios.c_str());
+				else Console.Error("Jadyx: selected PS2 BIOS failed native validation.");
+			}
+			if (local_folder("MemoryCards", "memcards")) {
+				const auto folder = Path::Combine(EmuFolders::DataRoot, "memcards");
+				const auto card1 = jadyx_settings.GetStringValue("Saves", "Card1File", "");
+				const auto card2 = jadyx_settings.GetStringValue("Saves", "Card2File", "");
+				const auto valid_card = [&](const std::string& name) {
+					return safe_name(name) && name.ends_with(".ps2") &&
+						FileMcd_IsMemoryCardFormatted(Path::Combine(folder, name));
+				};
+				const auto old1 = s_base_settings_interface->GetStringValue("MemoryCards", "Slot1_Filename", "Mcd001.ps2");
+				const auto old2 = s_base_settings_interface->GetStringValue("MemoryCards", "Slot2_Filename", "Mcd002.ps2");
+				const std::string selected1 = valid_card(card1) ? card1 : old1;
+				const std::string selected2 = valid_card(card2) ? card2 : old2;
+				// Windows filenames are case-insensitive. Never mount the same file twice.
+				if (_stricmp(selected1.c_str(), selected2.c_str()) != 0) {
+					if (selected1 != old1) s_base_settings_interface->SetStringValue("MemoryCards", "Slot1_Filename", selected1.c_str());
+					if (selected2 != old2) s_base_settings_interface->SetStringValue("MemoryCards", "Slot2_Filename", selected2.c_str());
+				} else Console.Error("Jadyx: duplicate memory card selection ignored.");
+			}
 
 		}
 	}
