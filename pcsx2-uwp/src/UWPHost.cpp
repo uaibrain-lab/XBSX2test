@@ -17,6 +17,7 @@
 #include "pcsx2/Input/InputManager.h"
 #include "pcsx2/MTGS.h"
 #include "pcsx2/SIO/Sio.h"
+#include "pcsx2/SIO/Pad/Pad.h"
 #include "pcsx2/VMManager.h"
 #include "pcsx2/ps2/BiosTools.h"
 #include "pcsx2/SIO/Memcard/MemoryCardFile.h"
@@ -328,6 +329,62 @@ void EmuThread::stopFullscreenUI()
 	m_run_fullscreen_ui.store(false, std::memory_order_release);
 }
 
+// CPUThreadInitialize() has already initialized the configured input sources.
+// The first-run defaults were generated on the UI thread, before these sources
+// existed. Fill missing DualShock2 bindings in memory, not the native INI.
+// Existing bindings (including explicit empty values and Jadyx remaps) win.
+static void EnsureEmbeddedControllerBindings()
+{
+	bool changed = false;
+	{
+		auto lock = Host::GetSettingsLock();
+		auto* si = Host::Internal::GetBaseSettingsLayer();
+		if (!si)
+			return;
+		const bool xinput = si->GetStringValue("InputSources", "PreferredControllerSource", "SDL") == "XInput";
+		const char* preferred = xinput ? "XInput" : "SDL";
+		const char* alternate = xinput ? "SDL" : "XInput";
+		for (u32 port = 0; port < 2; ++port)
+		{
+			const auto section = Pad::GetConfigSection(port);
+			const auto* info = Pad::GetConfigControllerType(*si, section.c_str(), port);
+			if (!info || info->type != Pad::ControllerType::DualShock2)
+				continue;
+
+			auto mapping = InputManager::GetGenericBindingMapping(fmt::format("{}-{}", preferred, port));
+			if (mapping.empty())
+				mapping = InputManager::GetGenericBindingMapping(fmt::format("{}-{}", alternate, port));
+			if (mapping.empty())
+			{
+				Console.Warning("Jadyx: no initialized controller mapping for port %u", port + 1);
+				continue;
+			}
+			unsigned filled = 0;
+			for (const auto& binding : info->bindings)
+			{
+				if (binding.generic_mapping == GenericInputBinding::Unknown ||
+					si->ContainsValue(section.c_str(), binding.name))
+					continue;
+				const auto it = std::find_if(mapping.begin(), mapping.end(),
+					[&](const auto& item) { return item.first == binding.generic_mapping; });
+				if (it != mapping.end() && !it->second.empty())
+				{
+					si->SetStringValue(section.c_str(), binding.name, it->second.c_str());
+					++filled;
+				}
+			}
+			if (filled)
+			{
+				changed = true;
+				Console.WriteLn("Jadyx: filled %u missing controller bindings on port %u", filled, port + 1);
+			}
+		}
+	}
+	// Reload only after releasing the settings lock. No VM is running here.
+	if (changed)
+		VMManager::ReloadInputBindings(true);
+}
+
 void EmuThread::startVM(VMBootParameters boot_params)
 {
 	if (!isOnEmuThread())
@@ -345,6 +402,8 @@ void EmuThread::startVM(VMBootParameters boot_params)
 			s_hub_boot_state.store(UWPHost::EmbeddedBootState::Failed, std::memory_order_release);
 		return;
 	}
+	if (s_hub_embedded.load(std::memory_order_acquire))
+		EnsureEmbeddedControllerBindings();
 	// Determine whether to start fullscreen or not.
 	const bool fullscreen = boot_params.fullscreen.value_or(Host::GetBaseBoolSettingValue("UI", "StartFullscreen", false));
 	// VMManager opens the GS itself when necessary. Only the standalone
