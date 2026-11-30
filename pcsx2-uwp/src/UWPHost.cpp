@@ -894,6 +894,41 @@ bool UWPHost::InitializeConfig()
 				s_base_settings_interface->SetFloatValue("EmuCore/GS", "upscale_multiplier", static_cast<float>(resolution));
 			if (jadyx_settings.GetIntValue("Graphics", "Vsync", &vsync) && (vsync == 0 || vsync == 1))
 				s_base_settings_interface->SetBoolValue("EmuCore/GS", "VsyncEnable", vsync != 0);
+			// Only keys exposed by the Jadyx UI are accepted. Do not load arbitrary
+			// paths or arbitrary INI sections into the native configuration.
+			const auto apply_bool = [&](const char* page, const char* key, const char* section, const char* native_key) {
+				int value = -1;
+				if (jadyx_settings.GetIntValue(page, key, &value) && (value == 0 || value == 1))
+					s_base_settings_interface->SetBoolValue(section, native_key, value != 0);
+			};
+			const auto apply_int = [&](const char* page, const char* key, const char* section, const char* native_key,
+				int min, int max) {
+				int value = -1;
+				if (jadyx_settings.GetIntValue(page, key, &value) && value >= min && value <= max)
+					s_base_settings_interface->SetIntValue(section, native_key, value);
+			};
+			int aspect = -1;
+			static constexpr const char* aspects[] = {"Auto 4:3/3:2", "4:3", "16:9", "Stretch"};
+			if (jadyx_settings.GetIntValue("Graphics", "Aspect", &aspect) && aspect >= 0 && aspect < 4)
+				s_base_settings_interface->SetStringValue("EmuCore/GS", "AspectRatio", aspects[aspect]);
+			apply_bool("Graphics", "Widescreen", "EmuCore", "EnableWideScreenPatches");
+			apply_bool("Graphics", "NoInterlace", "EmuCore", "EnableNoInterlacingPatches");
+			apply_int("Audio", "Volume", "SPU2/Output", "StandardVolume", 0, 200);
+			apply_int("Audio", "FastVolume", "SPU2/Output", "FastForwardVolume", 0, 200);
+			apply_bool("Audio", "Mute", "SPU2/Output", "OutputMuted");
+			apply_int("Audio", "Buffer", "SPU2/Output", "BufferMS", 10, 500);
+			apply_bool("Audio", "MinimalLatency", "SPU2/Output", "OutputLatencyMinimal");
+			apply_bool("System", "FastBoot", "EmuCore", "EnableFastBoot");
+			apply_bool("System", "FastForwardBoot", "EmuCore", "EnableFastBootFastForward");
+			apply_bool("System", "GameFixes", "EmuCore", "EnableGameFixes");
+			apply_bool("System", "Cheats", "EmuCore", "EnableCheats");
+			apply_bool("System", "Patches", "EmuCore", "EnablePatches");
+			apply_bool("Controls", "EnhancedSDL", "InputSources", "SDLControllerEnhancedMode");
+			apply_bool("Controls", "SDLPlayerLED", "InputSources", "SDLPS5PlayerLED");
+			apply_bool("Saves", "Slot1", "MemoryCards", "Slot1_Enable");
+			apply_bool("Saves", "Slot2", "MemoryCards", "Slot2_Enable");
+			apply_bool("Saves", "SaveOnShutdown", "EmuCore", "SaveStateOnShutdown");
+
 		}
 	}
 
