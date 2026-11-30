@@ -1663,6 +1663,75 @@ static void DrawShadowedText(
 
 void FullscreenUI::DrawPauseMenu(MainWindowType type)
 {
+	// The embedded app has its own library and settings. Render only the
+	// Jadyx quick menu in the existing GS swapchain (no second window).
+	if (Host::GetBaseBoolSettingValue("Jadyx", "Embedded", false))
+	{
+		const ImVec2 screen = ImGui::GetIO().DisplaySize;
+		ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(8, 9, 11, 210));
+		const ImVec2 size(LayoutScale(540.0f, 580.0f));
+		const ImVec2 pos((screen.x-size.x)*0.5f, (screen.y-size.y)*0.5f);
+		const ImVec4 surface(17.0f/255.0f, 19.0f/255.0f, 21.0f/255.0f, 1.0f);
+		if (BeginFullscreenWindow(pos, size, "jadyx_quick_menu", surface, LayoutScale(20.0f), ImVec2(24.0f, 20.0f)))
+		{
+			const bool first_focus = ResetFocusHere();
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(245.0f/255.0f,245.0f/255.0f,247.0f/255.0f,1));
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(38.0f/255.0f,40.0f/255.0f,43.0f/255.0f,1));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25f,0.27f,0.29f,1));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.35f,0.37f,0.39f,1));
+			ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, LayoutScale(12.0f));
+			ImGui::PushFont(g_large_font.first, g_large_font.second);
+			ImGui::TextUnformatted("Jadyx");
+			ImGui::PopFont();
+			ImGui::TextUnformatted(s_current_game_title.c_str());
+			ImGui::Spacing();
+			const ImVec2 button_size(-1.0f, LayoutScale(43.0f));
+			enum class Action { None, Resume, Save, Load, Reset, ExitSave, Exit };
+			Action action = Action::None;
+			static s32 slot = 1;
+			const bool can_save = s_current_disc_crc != 0;
+			const bool can_load = can_save && !Achievements::IsHardcoreModeActive();
+			if (ImGui::Button(FSUI_VSTR("Resume Game"), button_size)) action = Action::Resume;
+			if (first_focus) ImGui::SetItemDefaultFocus();
+			ImGui::SetNextItemWidth(-1.0f);
+			ImGui::SliderInt("##jadyx_slot", &slot, 1, 10, "Slot %d");
+			ImGui::BeginDisabled(!can_save);
+			if (ImGui::Button(FSUI_VSTR("Save State"), button_size)) action = Action::Save;
+			ImGui::EndDisabled();
+			ImGui::BeginDisabled(!can_load);
+			if (ImGui::Button(FSUI_VSTR("Load State"), button_size)) action = Action::Load;
+			ImGui::EndDisabled();
+			if (ImGui::Button(FSUI_VSTR("Reset System"), button_size)) action = Action::Reset;
+			ImGui::BeginDisabled(!can_save);
+			if (ImGui::Button(FSUI_VSTR("Exit And Save State"), button_size)) action = Action::ExitSave;
+			ImGui::EndDisabled();
+			if (ImGui::Button(FSUI_VSTR("Exit Without Saving"), button_size)) action = Action::Exit;
+			if (WantsToCloseMenu()) action = Action::Resume;
+			ImGui::PopStyleVar();
+			ImGui::PopStyleColor(4);
+			EndFullscreenWindow();
+			switch (action)
+			{
+				case Action::Resume: ClosePauseMenu(); break;
+				case Action::Save: ClosePauseMenu(); DoSaveState(slot); break;
+				case Action::Load:
+					ClosePauseMenu();
+					Host::RunOnCPUThread([selected_slot = slot]() {
+						if (!VMManager::HasValidVM() || Achievements::IsHardcoreModeActive()) return;
+						Error error;
+						if (!VMManager::LoadStateFromSlot(selected_slot, false, &error))
+							ReportStateLoadError(error.GetDescription(), selected_slot, false);
+					});
+					break;
+				case Action::Reset: RequestReset(); break;
+				case Action::ExitSave: RequestShutdown(true); break;
+				case Action::Exit: RequestShutdown(false); break;
+				default: break;
+			}
+		}
+		return;
+	}
+
 	ImDrawList* dl = ImGui::GetBackgroundDrawList();
 	const ImVec2 display_size(ImGui::GetIO().DisplaySize);
 	const ImU32 text_color = IM_COL32(UIBackgroundTextColor.x * 255, UIBackgroundTextColor.y * 255, UIBackgroundTextColor.z * 255, 255);

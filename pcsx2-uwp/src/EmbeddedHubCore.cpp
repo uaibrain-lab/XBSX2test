@@ -27,6 +27,7 @@ namespace {
 std::atomic<bool> s_attached{false};
 std::atomic<bool> s_boot_queued{false};
 std::atomic<bool> s_exit_after_boot{false};
+std::atomic<bool> s_save_on_exit{true};
 // A failed C ABI callback must not unwind into the Hub's different runtime.
 // Keep the VM unavailable until a fresh app launch can rebuild host state.
 std::atomic<bool> s_bridge_faulted{false};
@@ -118,6 +119,12 @@ UaiBrainPs2BootResultV2 boot_disc(const wchar_t* game,
  } else if(!UaiBrainHubStorage::Configure(save_root)) {
   return UAIBRAIN_PS2_V2_INTERNAL_ERROR;
  }
+ // Preserve the previous embedded default (save on exit) when no user override exists.
+ const auto session=Path::Combine(local,"jadyx-ps2-session.ini");
+ INISettingsInterface preferences(FileSystem::FileExists(session.c_str()) ? session : Path::Combine(local,"jadyx-ps2.ini"));
+ int save_on_exit=-1;
+ if(preferences.Load()) preferences.GetIntValue("Saves","SaveOnShutdown",&save_on_exit);
+ s_save_on_exit.store(save_on_exit!=0,std::memory_order_release);
  VMBootParameters params;
  params.filename=game_file;
  params.fullscreen=true;
@@ -155,7 +162,7 @@ void pump_ui(){
   s_boot_queued.store(false,std::memory_order_release);
   if(s_exit_after_boot.exchange(false,std::memory_order_acq_rel) &&
      g_emu_thread){
-   g_emu_thread->shutdownVM(true);
+   g_emu_thread->shutdownVM(s_save_on_exit.load(std::memory_order_acquire));
   }
  }
  } catch(...) {
@@ -176,7 +183,7 @@ void request_exit(){
  try {
  if(VMManager::HasValidVM()){
   s_exit_after_boot.store(false,std::memory_order_release);
-  g_emu_thread->shutdownVM(true); // Save memory card and normal resume state.
+  g_emu_thread->shutdownVM(s_save_on_exit.load(std::memory_order_acquire)); // Memory cards are flushed; resume state follows the Jadyx preference.
  }else if(s_boot_queued.load(std::memory_order_acquire)){
   s_exit_after_boot.store(true,std::memory_order_release);
  }

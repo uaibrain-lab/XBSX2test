@@ -892,6 +892,9 @@ bool UWPHost::InitializeConfig()
 	// No existing INI, BIOS, card or state is replaced by the frontend.
 	if (s_hub_embedded.load(std::memory_order_acquire))
 	{
+		// Runtime-only marker for the GS compositor; never written to PCSX2.ini.
+		s_jadyx_settings_overlay = true;
+		s_base_settings_interface->SetBoolValue("Jadyx", "Embedded", true);
 		const auto session_path = Path::Combine(EmuFolders::DataRoot, "jadyx-ps2-session.ini");
 		const bool session_exists = FileSystem::FileExists(session_path.c_str());
 		INISettingsInterface jadyx_settings(session_exists ? session_path : Path::Combine(EmuFolders::DataRoot, "jadyx-ps2.ini"));
