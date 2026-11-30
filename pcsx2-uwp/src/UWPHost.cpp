@@ -880,6 +880,23 @@ bool UWPHost::InitializeConfig()
 	if (!UWPHost::InstallTranslator())
 		return ReportError("Failed to initialize translations and fonts. See the log for details.");
 
+	// Jadyx owns the frontend; apply its opt-in PS2 graphics settings only
+	// in embedded mode, after the native defaults and before startup loads them.
+	// No existing INI, BIOS, card or state is replaced by the frontend.
+	if (s_hub_embedded.load(std::memory_order_acquire))
+	{
+		INISettingsInterface jadyx_settings(Path::Combine(EmuFolders::DataRoot, "jadyx-ps2.ini"));
+		if (jadyx_settings.Load())
+		{
+			int resolution = 0, vsync = -1;
+			if (jadyx_settings.GetIntValue("Graphics", "Resolution", &resolution) &&
+				resolution >= 1 && resolution <= 3)
+				s_base_settings_interface->SetFloatValue("EmuCore/GS", "upscale_multiplier", static_cast<float>(resolution));
+			if (jadyx_settings.GetIntValue("Graphics", "Vsync", &vsync) && (vsync == 0 || vsync == 1))
+				s_base_settings_interface->SetBoolValue("EmuCore/GS", "VsyncEnable", vsync != 0);
+		}
+	}
+
 	VMManager::Internal::LoadStartupSettings();
 	s_config_initialized = true;
 	return true;
