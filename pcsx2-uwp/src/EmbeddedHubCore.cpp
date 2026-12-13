@@ -22,6 +22,8 @@
 #include "common/Error.h"
 #include "common/FileSystem.h"
 #include <windows.h>
+#include <fileapifromapp.h>
+#include <winioctl.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Storage.h>
@@ -536,4 +538,43 @@ int uaibrain_ps2_core_menu_exit_save_v2(int save_state){
   s_save_on_exit.store(save_state!=0,std::memory_order_release);
   return 1;
  } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_create_hdd_v2(const wchar_t* filename,unsigned gib){
+ try {
+  std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
+  if(!guard.owns_lock() || s_attached.load(std::memory_order_acquire) || s_window_bound ||
+     s_bridge_faulted.load(std::memory_order_acquire))return 0;
+  constexpr unsigned sizes[]={40,80,120,250,500,1000};
+  if(std::find(std::begin(sizes),std::end(sizes),gib)==std::end(sizes))return 0;
+  const auto name=utf8_path(filename);
+  if(name.size()<5 || name.size()>200 || name.find("..")!=std::string::npos ||
+     name.find_first_of("/\\:<>\"|?*\r\n")!=std::string::npos ||
+     std::any_of(name.begin(),name.end(),[](unsigned char c){return c<32||c==127;}) ||
+     _stricmp(name.c_str()+name.size()-4,".raw")!=0)return 0;
+  const auto root=winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+  const std::wstring target=std::wstring(root.c_str())+L"\\"+filename;
+  const std::wstring staging=target+L".uaibrain-create-"+std::to_wstring(GetCurrentProcessId())+
+    L"-"+std::to_wstring(GetTickCount64());
+  HANDLE file=CreateFileFromAppW(staging.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,
+    CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if(file==INVALID_HANDLE_VALUE)return 0;
+  DWORD transferred=0;
+  LARGE_INTEGER size{}; size.QuadPart=static_cast<LONGLONG>(gib)*1024*1024*1024;
+  FILE_STANDARD_INFO standard{};
+  FILE_BASIC_INFO basic{};
+  const bool ok=DeviceIoControl(file,FSCTL_SET_SPARSE,nullptr,0,nullptr,0,&transferred,nullptr) &&
+    GetFileInformationByHandleEx(file,FileBasicInfo,&basic,sizeof(basic)) &&
+    (basic.FileAttributes&FILE_ATTRIBUTE_SPARSE_FILE) &&
+    SetFilePointerEx(file,size,nullptr,FILE_BEGIN) && SetEndOfFile(file) &&
+    FlushFileBuffers(file) &&
+    GetFileInformationByHandleEx(file,FileStandardInfo,&standard,sizeof(standard)) &&
+    standard.EndOfFile.QuadPart==size.QuadPart;
+  const bool closed=CloseHandle(file)!=FALSE;
+  if(!ok || !closed || !MoveFileFromAppW(staging.c_str(),target.c_str())){
+   DeleteFileFromAppW(staging.c_str());
+   return 0;
+  }
+  return 1;
+ }catch(...){return 0;}
 }
