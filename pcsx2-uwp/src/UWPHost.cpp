@@ -1380,6 +1380,25 @@ bool UWPHost::InitializeConfig()
 					name.find_first_of("/\\:<>\"|?*\r\n") == std::string::npos &&
 					std::none_of(name.begin(), name.end(), [](unsigned char c) { return c < 32; });
 			};
+			// The Arara library enumerates HDD images directly in LocalFolder.
+			// An explicit invalid image must not silently mount or create another disk.
+			int hdd_enabled=-1;
+			const bool hdd_override=jadyx_settings.GetIntValue("Network","HddEnabled",&hdd_enabled) && (hdd_enabled==0||hdd_enabled==1);
+			const auto hdd=jadyx_settings.GetStringValue("Network","HddFile","");
+			if(hdd_override && hdd_enabled==0)s_base_settings_interface->SetBoolValue("DEV9/Hdd","HddEnable",false);
+			if(!hdd.empty() || (hdd_override && hdd_enabled==1)){
+				const auto choice=hdd.empty()?s_base_settings_interface->GetStringValue("DEV9/Hdd","HddFile",""):hdd;
+				const auto disk=Path::Combine(EmuFolders::DataRoot,choice);
+				const auto bytes=safe_name(choice) && choice.size()>4 && _stricmp(choice.c_str()+choice.size()-4,".raw")==0
+					?FileSystem::GetPathFileSize(disk.c_str()):-1;
+				if(bytes>0 && bytes%512==0){
+					s_base_settings_interface->SetStringValue("DEV9/Hdd","HddFile",disk.c_str());
+					if(hdd_override)s_base_settings_interface->SetBoolValue("DEV9/Hdd","HddEnable",hdd_enabled==1);
+				}else{
+					s_base_settings_interface->SetBoolValue("DEV9/Hdd","HddEnable",false);
+					Console.Error("Jadyx: selected PS2 HDD is missing or invalid; HDD disabled for this session.");
+				}
+			}
 			// The Portal imports into the AppContainer's native default folders.
 			// A custom/USB folder is never changed or migrated implicitly.
 			const auto local_folder = [&](const char* key, const char* folder) {
