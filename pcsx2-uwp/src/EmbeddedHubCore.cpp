@@ -15,6 +15,10 @@
 #include "pcsx2/MTGS.h"
 #include "pcsx2/GS/GS.h"
 #include "pcsx2/SIO/Sio.h"
+#include "pcsx2/SIO/Memcard/MemoryCardFile.h"
+#include "common/SettingsInterface.h"
+#include <algorithm>
+#include <cmath>
 #include "common/Error.h"
 #include "common/FileSystem.h"
 #include <windows.h>
@@ -202,6 +206,143 @@ void request_exit(){
   bridge_fault("UAIBRAIN_PS2_CORE_EXIT_EXCEPTION");
  }
 }
+enum class QuickKind { toggle, integer, percent, scale, aspect, aniso };
+struct QuickSetting { int id; const char* section; const char* key; QuickKind kind; int lo,hi,step; };
+constexpr QuickSetting quick_settings[] = {
+ {1,"SPU2/Output","StandardVolume",QuickKind::integer,0,200,5},
+ {2,"SPU2/Output","FastForwardVolume",QuickKind::integer,0,200,5},
+ {3,"SPU2/Output","OutputMuted",QuickKind::toggle,0,1,1},
+ {4,"Framerate","NominalScalar",QuickKind::percent,50,200,10},
+ {5,"Framerate","TurboScalar",QuickKind::percent,100,400,25},
+ {6,"Framerate","SlomoScalar",QuickKind::percent,10,100,10},
+ {7,"EmuCore/GS","SyncToHostRefreshRate",QuickKind::toggle,0,1,1},
+ {8,"EmuCore/GS","UseVSyncForTiming",QuickKind::toggle,0,1,1},
+ {9,"EmuCore","EnableWideScreenPatches",QuickKind::toggle,0,1,1},
+ {10,"EmuCore","EnableNoInterlacingPatches",QuickKind::toggle,0,1,1},
+ {11,"EmuCore","EnableCheats",QuickKind::toggle,0,1,1},
+ {17,"EmuCore/GS","upscale_multiplier",QuickKind::scale,1,3,1},
+ {18,"EmuCore/GS","AspectRatio",QuickKind::aspect,0,4,1},
+ {19,"EmuCore/GS","VsyncEnable",QuickKind::toggle,0,1,1},
+ {20,"EmuCore/GS","filter",QuickKind::integer,0,3,1},
+ {21,"EmuCore/GS","linear_present_mode",QuickKind::integer,0,2,1},
+ {22,"EmuCore/GS","deinterlace_mode",QuickKind::integer,0,9,1},
+ {23,"EmuCore/GS","MaxAnisotropy",QuickKind::aniso,0,16,1},
+ {24,"EmuCore/GS","accurate_blending_unit",QuickKind::integer,0,5,1},
+ {25,"EmuCore/GS","texture_preloading",QuickKind::integer,0,2,1},
+ {26,"EmuCore/GS","fxaa",QuickKind::toggle,0,1,1},
+ {27,"EmuCore/GS","IntegerScaling",QuickKind::toggle,0,1,1},
+ {28,"EmuCore/GS","pcrtc_antiblur",QuickKind::toggle,0,1,1},
+ {29,"EmuCore/GS","SkipDuplicateFrames",QuickKind::toggle,0,1,1},
+ {33,"EmuCore/GS","OsdShowFPS",QuickKind::toggle,0,1,1},
+ {34,"EmuCore/GS","OsdShowSpeed",QuickKind::toggle,0,1,1},
+ {35,"EmuCore/GS","OsdShowVPS",QuickKind::toggle,0,1,1},
+ {36,"EmuCore/GS","OsdShowResolution",QuickKind::toggle,0,1,1},
+ {37,"EmuCore/GS","OsdShowCPU",QuickKind::toggle,0,1,1},
+ {38,"EmuCore/GS","OsdShowGPU",QuickKind::toggle,0,1,1},
+ {39,"EmuCore/GS","OsdShowIndicators",QuickKind::toggle,0,1,1},
+ {40,"EmuCore/GS","OsdShowFrameTimes",QuickKind::toggle,0,1,1},
+ {41,"EmuCore/GS","OsdShowVersion",QuickKind::toggle,0,1,1},
+ {42,"EmuCore/GS","OsdShowHardwareInfo",QuickKind::toggle,0,1,1},
+ {43,"EmuCore/GS","OsdShowInputs",QuickKind::toggle,0,1,1},
+};
+int read_quick(int id){
+ switch(id){
+  case 1: return static_cast<int>(EmuConfig.SPU2.StandardVolume);
+  case 2: return static_cast<int>(EmuConfig.SPU2.FastForwardVolume);
+  case 3: return static_cast<int>(EmuConfig.SPU2.OutputMuted);
+  case 4: return static_cast<int>(std::lround(EmuConfig.EmulationSpeed.NominalScalar*100.0f));
+  case 5: return static_cast<int>(std::lround(EmuConfig.EmulationSpeed.TurboScalar*100.0f));
+  case 6: return static_cast<int>(std::lround(EmuConfig.EmulationSpeed.SlomoScalar*100.0f));
+  case 7: return static_cast<int>(EmuConfig.EmulationSpeed.SyncToHostRefreshRate);
+  case 8: return static_cast<int>(EmuConfig.EmulationSpeed.UseVSyncForTiming);
+  case 9: return static_cast<int>(EmuConfig.EnableWideScreenPatches);
+  case 10: return static_cast<int>(EmuConfig.EnableNoInterlacingPatches);
+  case 11: return static_cast<int>(EmuConfig.EnableCheats);
+  case 17: return static_cast<int>(std::lround(EmuConfig.GS.UpscaleMultiplier));
+  case 18: return static_cast<int>(EmuConfig.GS.AspectRatio);
+  case 19: return static_cast<int>(EmuConfig.GS.VsyncEnable);
+  case 20: return static_cast<int>(EmuConfig.GS.TextureFiltering);
+  case 21: return static_cast<int>(EmuConfig.GS.LinearPresent);
+  case 22: return static_cast<int>(EmuConfig.GS.InterlaceMode);
+  case 23: return static_cast<int>(EmuConfig.GS.MaxAnisotropy);
+  case 24: return static_cast<int>(EmuConfig.GS.AccurateBlendingUnit);
+  case 25: return static_cast<int>(EmuConfig.GS.TexturePreloading);
+  case 26: return static_cast<int>(EmuConfig.GS.FXAA);
+  case 27: return static_cast<int>(EmuConfig.GS.IntegerScaling);
+  case 28: return static_cast<int>(EmuConfig.GS.PCRTCAntiBlur);
+  case 29: return static_cast<int>(EmuConfig.GS.SkipDuplicateFrames);
+  case 33: return static_cast<int>(EmuConfig.GS.OsdShowFPS);
+  case 34: return static_cast<int>(EmuConfig.GS.OsdShowSpeed);
+  case 35: return static_cast<int>(EmuConfig.GS.OsdShowVPS);
+  case 36: return static_cast<int>(EmuConfig.GS.OsdShowResolution);
+  case 37: return static_cast<int>(EmuConfig.GS.OsdShowCPU);
+  case 38: return static_cast<int>(EmuConfig.GS.OsdShowGPU);
+  case 39: return static_cast<int>(EmuConfig.GS.OsdShowIndicators);
+  case 40: return static_cast<int>(EmuConfig.GS.OsdShowFrameTimes);
+  case 41: return static_cast<int>(EmuConfig.GS.OsdShowVersion);
+  case 42: return static_cast<int>(EmuConfig.GS.OsdShowHardwareInfo);
+  case 43: return static_cast<int>(EmuConfig.GS.OsdShowInputs);
+  default:return 0;
+ }
+}
+void publish_menu_values(){
+ std::vector<int> values(48);
+ for(const auto& setting:quick_settings)values[setting.id]=read_quick(setting.id);
+ std::vector<std::string> details{
+  VMManager::GetTitle(false),
+  "Serial: "+VMManager::GetDiscSerial(),
+  fmt::format("CRC: {:08X}",VMManager::GetDiscCRC()),
+  "Version: "+VMManager::GetDiscVersion(),
+  "Disc: "+std::string(Path::GetFileName(VMManager::GetDiscPath())), 
+ };
+ ImGuiManager::SetEmbeddedMenuValues(std::move(values),std::move(details));
+}
+int adjust_quick(int argument){
+ if(argument<0 || argument>=96)return UAIBRAIN_PS2_MENU_FAILED;
+ const int id=argument/2, direction=(argument&1)?1:-1;
+ const auto it=std::find_if(std::begin(quick_settings),std::end(quick_settings),[id](const auto& s){return s.id==id;});
+ if(it==std::end(quick_settings))return UAIBRAIN_PS2_MENU_FAILED;
+ if(Achievements::IsHardcoreModeActive() && id>=4 && id<=11)return UAIBRAIN_PS2_MENU_HARDCORE;
+ const auto& s=*it;
+ const int old=read_quick(id);
+ int next=std::clamp(old+direction*s.step,s.lo,s.hi);
+ if(s.kind==QuickKind::toggle)next=!old;
+ else if(s.kind==QuickKind::aniso){
+  constexpr int levels[]={0,2,4,8,16};
+  int pos=0; while(pos<4 && levels[pos]<old)++pos;
+  next=levels[std::clamp(pos+direction,0,4)];
+ }else if(s.kind==QuickKind::aspect || (s.kind==QuickKind::integer && s.lo==0 && s.hi<=9 && s.step==1))
+  next=(std::clamp(old,s.lo,s.hi)-s.lo+direction+s.hi-s.lo+1)%(s.hi-s.lo+1)+s.lo;
+ if(next==old)return UAIBRAIN_PS2_MENU_SUCCEEDED;
+ std::string previous;
+ bool had_value=false;
+ {
+  auto lock=Host::GetSettingsLock();
+  auto* base=Host::Internal::GetBaseSettingsLayer();
+  if(!base)return UAIBRAIN_PS2_MENU_FAILED;
+  had_value=base->GetStringValue(s.section,s.key,&previous);
+  switch(s.kind){
+   case QuickKind::toggle:base->SetBoolValue(s.section,s.key,next!=0);break;
+   case QuickKind::percent:base->SetFloatValue(s.section,s.key,next/100.0f);break;
+   case QuickKind::scale:base->SetFloatValue(s.section,s.key,static_cast<float>(next));break;
+   case QuickKind::aspect:base->SetStringValue(s.section,s.key,Pcsx2Config::GSOptions::AspectRatioNames[next]);break;
+   default:base->SetIntValue(s.section,s.key,next);break;
+  }
+ }
+ VMManager::ApplySettings();
+ if(read_quick(id)==next)return UAIBRAIN_PS2_MENU_SUCCEEDED;
+ // Per-game settings, game fixes and hardcore restrictions retain precedence.
+ // Restore the base value rather than leaving a hidden override for a later boot.
+ {
+  auto lock=Host::GetSettingsLock();
+  auto* base=Host::Internal::GetBaseSettingsLayer();
+  if(!base)return UAIBRAIN_PS2_MENU_FAILED;
+  if(had_value)base->SetStringValue(s.section,s.key,previous.c_str());
+  else base->DeleteValue(s.section,s.key);
+ }
+ VMManager::ApplySettings();
+ return UAIBRAIN_PS2_MENU_FAILED;
+}
 // Only the owning UI thread submits; the CPU thread executes and publishes results.
 bool submit_menu(std::function<int()> action) {
  if(!ready() || !VMManager::HasValidVM() ||
@@ -211,7 +352,7 @@ bool submit_menu(std::function<int()> action) {
   if(g_emu_thread->queueEmbeddedCommand([action=std::move(action)](){
    int outcome=UAIBRAIN_PS2_MENU_FAILED;
    try {
-    if(VMManager::HasValidVM())outcome=action();
+    if(VMManager::HasValidVM()){outcome=action(); if(VMManager::HasValidVM())publish_menu_values();}
     if(VMManager::GetState()==VMState::Paused && MTGS::IsOpen()) MTGS::PresentCurrentFrame();
    } catch(...) {
     OutputDebugStringA("PS2 native menu command failed\n");
@@ -286,8 +427,7 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
   if(!ui_thread())return 0;
   if(command==UAIBRAIN_PS2_MENU_CHANGE_DISC || command<UAIBRAIN_PS2_MENU_PAUSE ||
      command>UAIBRAIN_PS2_MENU_EJECT_DISC)return 0;
-  if(command==UAIBRAIN_PS2_MENU_SWAP_CARDS || command==UAIBRAIN_PS2_MENU_ADJUST_SETTING)
-   return 0; // Not implemented; never acknowledge a no-op.
+  if(command==UAIBRAIN_PS2_MENU_ADJUST_SETTING && (slot<0 || slot>=96))return 0;
   if((command==UAIBRAIN_PS2_MENU_SAVE_SLOT || command==UAIBRAIN_PS2_MENU_LOAD_SLOT ||
       command==UAIBRAIN_PS2_MENU_LOAD_BACKUP) && (slot<1||slot>10))return 0;
   return submit_menu([command,slot]()->int{
@@ -330,6 +470,15 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
      MTGS::ToggleSoftwareRendering();
      MTGS::WaitGS(false);
      return MTGS::IsOpen() && GSIsHardwareRenderer()!=previous_hardware
+       ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+    }
+    case UAIBRAIN_PS2_MENU_ADJUST_SETTING:return adjust_quick(slot);
+    case UAIBRAIN_PS2_MENU_SWAP_CARDS:{
+     if(MemcardBusy::IsBusy() || !EmuConfig.Mcd[0].Enabled || !EmuConfig.Mcd[1].Enabled)return UAIBRAIN_PS2_MENU_FAILED;
+     const auto first=EmuConfig.Mcd[0].Filename, second=EmuConfig.Mcd[1].Filename;
+     if(first.empty() || second.empty() || _stricmp(first.c_str(),second.c_str())==0)return UAIBRAIN_PS2_MENU_FAILED;
+     FileMcd_Swap();
+     return EmuConfig.Mcd[0].Filename==second && EmuConfig.Mcd[1].Filename==first
        ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     }
     case UAIBRAIN_PS2_MENU_EJECT_DISC:
