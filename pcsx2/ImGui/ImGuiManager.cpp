@@ -30,6 +30,8 @@
 #include "imgui_internal.h"
 #include "common/Image.h"
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -1052,6 +1054,91 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 	}
 }
 
+#ifdef WINRT_XBOX
+static std::atomic<u32> s_embedded_menu_snapshot{0};
+
+bool ImGuiManager::SetEmbeddedMenuSnapshot(u32 snapshot)
+{
+	return s_embedded_menu_snapshot.exchange(snapshot, std::memory_order_acq_rel) != snapshot;
+}
+
+// Draw only; controller events and commands belong to the Arara host.
+static void DrawEmbeddedMenu()
+{
+	const u32 snapshot = s_embedded_menu_snapshot.load(std::memory_order_acquire);
+	if (!(snapshot & 1u) || !VMManager::HasValidVM() || !s_standard_font)
+		return;
+	const unsigned selected = ((snapshot >> 1) & 7u) | ((snapshot >> 10) & 8u);
+	const unsigned slot = (snapshot >> 4) & 15u;
+	const unsigned notice = (snapshot >> 8) & 7u;
+	const unsigned language = (snapshot >> 11) & 3u;
+	const unsigned detail = (snapshot >> 15) & 3u;
+	const unsigned category = (snapshot >> 17) & 7u;
+	const bool quick = (snapshot & (1u << 14)) != 0;
+	const auto tr = [language](const char* en, const char* pt, const char* es) {
+		return language == 1 ? pt : language == 2 ? es : en;
+	};
+	const char* labels[] = {
+		tr("Resume", "Continuar", "Continuar"), tr("Save state", "Salvar estado", "Guardar estado"),
+		tr("Load state", "Carregar estado", "Cargar estado"), tr("Reset game", "Reiniciar jogo", "Reiniciar juego"),
+		tr("Change disc", "Trocar disco", "Cambiar disco"), tr("Save and exit", "Salvar e sair", "Guardar y salir"),
+		tr("Exit without state", "Sair sem salvar estado", "Salir sin guardar estado"),
+		tr("Speed limiter", "Limite de velocidade", "Limite de velocidad"),
+		tr("Switch renderer", "Trocar renderizador", "Cambiar renderizador"),
+		tr("Swap memory cards", "Inverter memory cards", "Intercambiar tarjetas"),
+		tr("Load backup", "Carregar backup", "Cargar copia"),
+		tr("Quick settings", "Ajustes rapidos", "Ajustes rapidos"),
+		tr("Eject disc", "Ejetar disco", "Expulsar disco"),
+		tr("Game properties", "Propriedades do jogo", "Propiedades del juego"),
+		tr("Achievements", "Conquistas", "Logros"), tr("Leaderboards", "Classificacoes", "Clasificaciones")
+	};
+	const unsigned groups[6][6] = {{0,1,11,14,3,5},{1,2,10,9},{11,7,8},{14,15,13},{3,4,12},{5,6}};
+	const unsigned lengths[] = {6,4,3,3,3,2};
+	const char* categories[] = {labels[0], tr("Saves", "Salvamentos", "Guardados"),
+		tr("Settings", "Configuracoes", "Configuracion"), tr("Game information", "Informacoes do jogo", "Informacion del juego"),
+		tr("System", "Sistema", "Sistema"), tr("Exit", "Sair", "Salir")};
+	const char* notices[] = {"", tr("Working...", "Aguarde...", "Procesando..."),
+		tr("Completed", "Concluido", "Completado"), tr("Action unavailable or failed", "Acao indisponivel ou falhou", "Accion no disponible o fallida"),
+		tr("Press A again to confirm", "Pressione A novamente para confirmar", "Pulsa A otra vez para confirmar"),
+		tr("Pausing...", "Pausando...", "Pausando..."), tr("Hardcore restriction", "Restricao do modo hardcore", "Restriccion hardcore"), ""};
+	const ImVec2 screen = ImGui::GetIO().DisplaySize;
+	if (screen.x <= 0 || screen.y <= 0)
+		return;
+	const float scale = std::min(screen.x / 1280.0f, screen.y / 720.0f);
+	const float x = (screen.x - 640.0f * scale) * 0.5f;
+	const float y = (screen.y - 420.0f * scale) * 0.5f;
+	auto* draw = ImGui::GetForegroundDrawList();
+	draw->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(0, 0, 0, 172));
+	draw->AddRectFilled(ImVec2(x, y), ImVec2(x + 640 * scale, y + 420 * scale), IM_COL32(19, 21, 24, 255), 12 * scale);
+	const auto text = [&](float dx, float dy, const char* label, float size, u32 color = IM_COL32(245,245,247,255)) {
+		draw->AddText(s_standard_font, size * scale, ImVec2(x + dx * scale, y + dy * scale), color, label);
+	};
+	text(24, 18, "Arara / PS2", 26);
+	if (detail || quick)
+	{
+		text(24, 90, tr("This page is not available in this core revision.", "Esta pagina ainda nao esta disponivel no motor.", "Esta pagina no esta disponible en este motor."), 20);
+	}
+	else if (category < 6)
+	{
+		for (unsigned i = 0; i < lengths[category]; ++i)
+		{
+			const unsigned id = groups[category][i];
+			const float row_y = 65.0f + i * 45.0f;
+			if (id == selected)
+				draw->AddRectFilled(ImVec2(x + 18 * scale, y + row_y * scale), ImVec2(x + 622 * scale, y + (row_y + 40) * scale), IM_COL32(58, 67, 80, 255), 6 * scale);
+			text(32, row_y + 8, category == 0 ? categories[i] : labels[id], 21);
+			if (category == 1 && (id == 1 || id == 2 || id == 10))
+			{
+				const auto value = fmt::format("Slot {}", slot);
+				text(500, row_y + 8, value.c_str(), 19);
+			}
+		}
+	}
+	text(24, 348, notices[notice], 18, IM_COL32(220, 225, 235, 255));
+	text(24, 384, tr("A Select   B Back   D-pad Navigate", "A Selecionar   B Voltar   Direcional Navegar", "A Seleccionar   B Volver   Cruceta Navegar"), 17);
+}
+#endif
+
 void ImGuiManager::RenderOSD()
 {
 	// acquire for IO.MousePos.
@@ -1069,6 +1156,9 @@ void ImGuiManager::RenderOSD()
 		DrawOSDMessages(current_time);
 	}
 
+	#ifdef WINRT_XBOX
+	DrawEmbeddedMenu();
+	#endif
 	// Cursors are always last.
 	DrawSoftwareCursors();
 }
