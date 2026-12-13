@@ -586,7 +586,11 @@ bool card_filename(const wchar_t* value){
  return name.size()>4 && name.size()<=200 && name.find("..")==std::string::npos &&
   name.find_first_of("/\\:<>\"|?*\r\n")==std::string::npos &&
   std::none_of(name.begin(),name.end(),[](unsigned char c){return c<32||c==127;}) &&
-  _stricmp(name.c_str()+name.size()-4,".ps2")==0;
+  (_stricmp(name.c_str()+name.size()-4,".ps2")==0 ||
+   _stricmp(name.c_str()+name.size()-4,".mcd")==0 ||
+   _stricmp(name.c_str()+name.size()-4,".mc2")==0 ||
+   _stricmp(name.c_str()+name.size()-4,".mcr")==0 ||
+   _stricmp(name.c_str()+name.size()-4,".bin")==0);
 }
 std::wstring card_root(){
  const auto root=winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
