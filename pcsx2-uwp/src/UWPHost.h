@@ -23,7 +23,8 @@ public:
 	~EmuThread();
 
 	static bool start();
-	static void stop();
+	// False only on an embedded cooperative-stop timeout; resources remain owned.
+	static bool stop();
 
 	__fi bool isRunning() const { return m_running.load(std::memory_order_acquire); }
 	__fi bool isOnEmuThread() const { return s_current_thread == this; }
@@ -129,5 +130,5 @@ namespace UWPHost
 	bool IsRelativeMouseMode();
 
 	/// Stops the CPU thread and releases the render window.
-	void Shutdown();
+	bool Shutdown();
 } // namespace UWPHost
