@@ -13,6 +13,7 @@
 #include "pcsx2/CDVD/CDVDcommon.h"
 #include "pcsx2/ImGui/ImGuiManager.h"
 #include "pcsx2/MTGS.h"
+#include "pcsx2/GS/GS.h"
 #include "pcsx2/SIO/Sio.h"
 #include "common/Error.h"
 #include "common/FileSystem.h"
@@ -322,10 +323,15 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
      VMManager::SetLimiterMode(VMManager::GetLimiterMode()==LimiterModeType::Unlimited
        ?LimiterModeType::Nominal:LimiterModeType::Unlimited);
      return UAIBRAIN_PS2_MENU_SUCCEEDED;
-    case UAIBRAIN_PS2_MENU_TOGGLE_RENDERER:
+    case UAIBRAIN_PS2_MENU_TOGGLE_RENDERER:{
+     if(!MTGS::IsOpen())return UAIBRAIN_PS2_MENU_FAILED;
+     MTGS::WaitGS(false);
+     const bool previous_hardware=GSIsHardwareRenderer();
      MTGS::ToggleSoftwareRendering();
      MTGS::WaitGS(false);
-     return MTGS::IsOpen()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+     return MTGS::IsOpen() && GSIsHardwareRenderer()!=previous_hardware
+       ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+    }
     case UAIBRAIN_PS2_MENU_EJECT_DISC:
      if(MemcardBusy::IsBusy())return UAIBRAIN_PS2_MENU_FAILED;
      return VMManager::ChangeDisc(CDVD_SourceType::NoDisc,{})
