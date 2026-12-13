@@ -9,6 +9,11 @@
 #include "UWPHost.h"
 #include "HubSharedHome.h"
 #include "pcsx2/VMManager.h"
+#include "pcsx2/Host/AudioStream.h"
+#include "pcsx2/USB/USB.h"
+#include "pcsx2/USB/deviceproxy.h"
+#include "common/StringUtil.h"
+#include <cstring>
 #include "pcsx2/Achievements.h"
 #include "pcsx2/CDVD/CDVDcommon.h"
 #include "pcsx2/ImGui/ImGuiManager.h"
@@ -687,4 +692,133 @@ int uaibrain_ps2_core_backup_card_v2(const wchar_t* source_name,const wchar_t* d
   if(!ok||!closed||!MoveFileFromAppW(stage.c_str(),target.c_str()))return 0;
   cleanup.committed=true;return 1;
  }catch(...){return 0;}
+}
+
+// Catalogue operations are library-only, serialized against attach/release.
+// Read native descriptors instead of maintaining a second hardware catalogue.
+namespace {
+using Catalogue=std::vector<std::pair<std::string,std::string>>;
+bool decode_catalogue_token(const char* token,std::string& value){
+ value.clear();if(!token)return false;
+ const std::string_view t(token);
+ if(t=="default")return true;
+ if(t.empty()||t.size()>4096||t.size()%2)return false;
+ const auto digit=[](char c)->int{return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;};
+ for(size_t i=0;i<t.size();i+=2){
+  const int a=digit(t[i]),b=digit(t[i+1]);if(a<0||b<0)return false;
+  const unsigned char v=static_cast<unsigned char>(a*16+b);
+  if(v<32||v==127)return false;value.push_back(static_cast<char>(v));
+ }
+ return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0)>0;
+}
+std::string encode_catalogue_token(std::string_view value){
+ if(value.empty())return "default";
+ if(value.size()>2048||std::any_of(value.begin(),value.end(),[](unsigned char c){return c<32||c==127;})||
+    !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0))return {};
+ constexpr char hex[]="0123456789abcdef";std::string token;token.reserve(value.size()*2);
+ for(unsigned char c:value){token.push_back(hex[c>>4]);token.push_back(hex[c&15]);}return token;
+}
+bool write_catalogue_label(std::string_view text,wchar_t* label,uint32_t capacity){
+ if(!label||!capacity||capacity>4096||text.empty())return false;
+ const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),static_cast<int>(text.size()),nullptr,0);
+ if(n<=0||static_cast<uint32_t>(n)>=capacity)return false;
+ if(MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,text.data(),static_cast<int>(text.size()),label,n)!=n)return false;
+ label[n]=0;return true;
+}
+bool write_catalogue_token(std::string_view text,char* token,uint32_t capacity){
+ if(!token||!capacity||capacity>8192||text.empty()||text.size()>=capacity)return false;
+ std::memcpy(token,text.data(),text.size());token[text.size()]=0;return true;
+}
+int publish_catalogue(Catalogue values,int index,char* token,uint32_t tc,wchar_t* label,uint32_t lc){
+ Catalogue clean;for(auto& [id,name]:values){
+  auto encoded=encode_catalogue_token(id);
+  if(encoded.empty()||std::any_of(clean.begin(),clean.end(),[&](const auto& v){return v.first==encoded;}))continue;
+  if(name.empty())name=id.empty()?"Default":id;
+  clean.emplace_back(std::move(encoded),std::move(name));
+ }
+ if(clean.size()>256)return -1;
+ if(index==-1)return static_cast<int>(clean.size());
+ if(index<0||static_cast<size_t>(index)>=clean.size())return -1;
+ return write_catalogue_token(clean[index].first,token,tc)&&write_catalogue_label(clean[index].second,label,lc)?1:-1;
+}
+const char* catalogue_usb_device(int type){
+ if(type<1||type>18)return nullptr;
+ RegisterDevice::Register();
+ const auto device=RegisterDevice::instance().Device(type-1);
+ return device?device->TypeName():nullptr;
+}
+bool catalogue_usb_subtype(const char* device,int subtype){
+ if(!device||subtype<0)return false;
+ const auto values=USB::GetDeviceSubtypes(device);
+ return values.empty()?subtype==0:static_cast<size_t>(subtype)<values.size();
+}
+int catalogue_binding_kind(InputBindingInfo::Type kind){
+ switch(kind){
+ case InputBindingInfo::Type::Button:
+ case InputBindingInfo::Type::HalfAxis:return 1;
+ case InputBindingInfo::Type::Axis:return 2;
+ case InputBindingInfo::Type::Motor:return 3;
+ case InputBindingInfo::Type::Pointer:return 4;
+ case InputBindingInfo::Type::Keyboard:return 5;
+ default:return 6;
+ }
+}
+}
+int uaibrain_ps2_core_audio_options_v2(int backend,int kind,const char* driver_token,int index,char* token,uint32_t tc,wchar_t* label,uint32_t lc){
+ try{
+  std::unique_lock<std::mutex> lock(s_start_mutex,std::try_to_lock);
+  if(!lock.owns_lock()||!card_library_available()||backend<0||backend>=static_cast<int>(AudioBackend::Count)||kind<0||kind>1)return -1;
+  const auto native=static_cast<AudioBackend>(backend);
+  if(native!=AudioBackend::Cubeb)return publish_catalogue({{"","Default"}},index,token,tc,label,lc);
+  auto drivers=AudioStream::GetDriverNames(native);
+  if(kind==0)return publish_catalogue(std::move(drivers),index,token,tc,label,lc);
+  std::string driver;if(!decode_catalogue_token(driver_token,driver))return -1;
+  if(!driver.empty()&&std::none_of(drivers.begin(),drivers.end(),[&](const auto& d){return d.first==driver;}))return -1;
+  Catalogue result;
+  for(const auto& d:AudioStream::GetOutputDevices(native,driver.c_str()))result.emplace_back(d.name,d.display_name);
+  return publish_catalogue(std::move(result),index,token,tc,label,lc);
+ }catch(...){return -1;}
+}
+int uaibrain_ps2_core_usb_subtypes_v2(int type,int index,wchar_t* label,uint32_t capacity){
+ try{
+  std::unique_lock<std::mutex> lock(s_start_mutex,std::try_to_lock);
+  if(!lock.owns_lock()||!card_library_available())return -1;
+  if(type==0)return index==-1?0:-1;
+  const auto device=catalogue_usb_device(type);if(!device)return -1;
+  const auto values=USB::GetDeviceSubtypes(device);if(values.size()>16)return -1;
+  if(index==-1)return static_cast<int>(values.size());
+  if(index<0||static_cast<size_t>(index)>=values.size())return -1;
+  return write_catalogue_label(values[index],label,capacity)?1:-1;
+ }catch(...){return -1;}
+}
+int uaibrain_ps2_core_usb_options_v2(int type,int subtype,const char* setting_name,int index,char* token,uint32_t tc,wchar_t* label,uint32_t lc){
+ try{
+  std::unique_lock<std::mutex> lock(s_start_mutex,std::try_to_lock);
+  if(!lock.owns_lock()||!card_library_available()||!setting_name)return -1;
+  const auto device=catalogue_usb_device(type);if(!catalogue_usb_subtype(device,subtype))return -2;
+  for(const auto& setting:USB::GetDeviceSettings(device,subtype)){
+   if(std::string_view(setting.name)!=setting_name)continue;
+   if(setting.type!=SettingInfo::Type::StringList||!setting.get_options)return -2;
+   auto values=setting.get_options();
+   if(std::none_of(values.begin(),values.end(),[](const auto& v){return v.first.empty();}))
+    values.insert(values.begin(),{"","Default"});
+   return publish_catalogue(std::move(values),index,token,tc,label,lc);
+  }
+  return -2;
+ }catch(...){return -1;}
+}
+int uaibrain_ps2_core_usb_binding_v2(int type,int subtype,int index,char* identity,uint32_t capacity,wchar_t* label,uint32_t lc){
+ try{
+  std::unique_lock<std::mutex> lock(s_start_mutex,std::try_to_lock);
+  if(!lock.owns_lock()||!card_library_available())return -1;
+  const auto device=catalogue_usb_device(type);if(!catalogue_usb_subtype(device,subtype))return -1;
+  const auto values=USB::GetDeviceBindings(device,subtype);
+  if(values.size()>64)return -1;
+  if(index==-1)return static_cast<int>(values.size());
+  if(index<0||static_cast<size_t>(index)>=values.size())return -1;
+  const auto& binding=values[index];
+  const auto key=fmt::format("{}:{}:{}:",type,subtype,binding.name);
+  if(!write_catalogue_token(key,identity,capacity)||!write_catalogue_label(binding.display_name?binding.display_name:binding.name,label,lc))return -1;
+  return catalogue_binding_kind(binding.bind_type);
+ }catch(...){return -1;}
 }
