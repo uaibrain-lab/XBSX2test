@@ -35,7 +35,7 @@ typedef struct UaiBrainPs2CoreApiV2 {
  // Asynchronous request to stop VM, saving state when possible.
  void (*request_exit)(void);
 } UaiBrainPs2CoreApiV2;
-// The only exported symbol of the embedded PCSX2 DLL. The MSVC linkage and
+// The original entry point of the embedded PCSX2 DLL. The MSVC linkage and
 // storage attribute must be declared ONCE, before the function definition.
 // The Hub's no-core stub and consumer see a plain C ABI declaration.
 #if defined(_WIN32) && defined(UAIBRAIN_PS2_CORE_PROVIDER_BUILD)
@@ -51,6 +51,52 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_session_state_v2(void);
 // UI thread only, after Failed/Stopped/Idle. Joins CPU/GS and detaches host
 // callbacks before another engine may acquire the CoreWindow. 1 = released.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_release_v2(void);
+// Optional menu extension, with no changes to UaiBrainPs2CoreApiV2.
+// All calls below belong to the XAML UI thread. At most one command in flight.
+typedef enum UaiBrainPs2MenuCommandV2 {
+ UAIBRAIN_PS2_MENU_PAUSE=1,
+ UAIBRAIN_PS2_MENU_RESUME=2,
+ UAIBRAIN_PS2_MENU_SAVE_SLOT=3,
+ UAIBRAIN_PS2_MENU_LOAD_SLOT=4,
+ UAIBRAIN_PS2_MENU_RESET=5,
+ UAIBRAIN_PS2_MENU_CHANGE_DISC=6, // use menu_disc_v2, not menu_submit_v2
+ UAIBRAIN_PS2_MENU_TOGGLE_LIMITER=7,
+ UAIBRAIN_PS2_MENU_TOGGLE_RENDERER=8,
+ UAIBRAIN_PS2_MENU_SWAP_CARDS=9,
+ UAIBRAIN_PS2_MENU_LOAD_BACKUP=10,
+ UAIBRAIN_PS2_MENU_ADJUST_SETTING=11, // slot = quick row * 2 + direction (0 left, 1 right)
+ UAIBRAIN_PS2_MENU_EJECT_DISC=12
+} UaiBrainPs2MenuCommandV2;
+typedef enum UaiBrainPs2MenuResultV2 {
+ UAIBRAIN_PS2_MENU_IDLE=0,
+ UAIBRAIN_PS2_MENU_PENDING=1,
+ UAIBRAIN_PS2_MENU_SUCCEEDED=2,
+ UAIBRAIN_PS2_MENU_FAILED=3,
+ UAIBRAIN_PS2_MENU_HARDCORE=4
+} UaiBrainPs2MenuResultV2;
+// 1 = accepted, not completed. Slots 1..10 only; save/load require a paused VM.
+// A rejected submission leaves the previous result unchanged.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_submit_v2(int command, int slot);
+// Latest command result, valid until next accepted command or session release.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_result_v2(void);
+// -1 = unavailable, 0 = running, 1 = paused.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_paused_v2(void);
+// Packed overlay snapshot: bit 0 visible; bits 1..3 row; 4..7 slot;
+// 8..10 notice (0 none,1 working,2 success,3 failure,4 confirm,5 pausing,6 hardcore restriction);
+// 11..12 language (0 English,1 Portuguese,2 Spanish); bit 13 is the high row bit.
+// Bit 14 selects session quick settings. Main rows 0..15.
+// Quick settings: bits 17..18 select bank 0 general (12 rows), 1 graphics (14), 2 OSD (12).
+// ADJUST_SETTING argument = (bank * 16 + row) * 2 + direction.
+// Bits 15..16 select detail page (1 properties, 2 achievements, 3 leaderboards).
+// Bits 17..31 are the detail list offset, except leaderboard entry mode:
+// bit 31 opens entries, bit 30 selects top scores, bits 17..24 board index,
+// bits 25..29 entry scroll offset. Zero hides.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_overlay_v2(uint32_t snapshot);
+// Same pending/result protocol. Caller supplies a user-selected native path;
+// the engine verifies accessibility and disc format, then uses ChangeDisc.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_disc_v2(const wchar_t* absolute_disc_path);
+// Set the explicit exit preference while paused; request_exit still performs shutdown.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_exit_save_v2(int save_state);
 #ifdef __cplusplus
 }
 #endif
