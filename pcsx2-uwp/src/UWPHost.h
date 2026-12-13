@@ -43,6 +43,8 @@ public:
 	void shutdownVM(bool save_state = true);
 	/// Blocking calls may return without running the function when the thread stops.
 	void runOnCPUThread(std::function<void()> function, bool block = false);
+	// Queue a native menu command and report rejection instead of losing it silently.
+	bool queueEmbeddedCommand(std::function<void()> function) { return m_cpu_events.Queue(std::move(function)); }
 	void processEventQueue();
 	void onDisplayWindowResized(u32 width, u32 height, float scale);
 	void requestExit();
