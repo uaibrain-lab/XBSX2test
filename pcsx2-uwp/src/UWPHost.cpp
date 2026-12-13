@@ -1423,7 +1423,9 @@ bool UWPHost::InitializeConfig()
 					original[slot]=s_base_settings_interface->GetStringValue("MemoryCards",filename_key.c_str(),FileMcd_GetDefaultName(slot).c_str());
 					selected[slot]=original[slot];
 					const auto choice=jadyx_settings.GetStringValue("Saves",fmt::format("Card{}File",slot+1).c_str(),"");
-					if(safe_name(choice) && choice.size()>4 && _stricmp(choice.c_str()+choice.size()-4,".ps2")==0){
+					if(safe_name(choice) && choice.size()>4){
+						const auto ext=choice.c_str()+choice.size()-4;
+						if(_stricmp(ext,".ps2")&&_stricmp(ext,".mcd")&&_stricmp(ext,".mc2")&&_stricmp(ext,".mcr")&&_stricmp(ext,".bin"))continue;
 						const auto card=Path::Combine(folder,choice);
 						const auto bytes=FileSystem::GetPathFileSize(card.c_str());
 						constexpr s64 sizes[]={131072,8388608,16777216,33554432,67108864,8650752,17301504,34603008,69206016};
