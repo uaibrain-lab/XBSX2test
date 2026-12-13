@@ -322,6 +322,20 @@ std::optional<InputBindingKey> XInputSource::ParseKeyString(const std::string_vi
 			return std::nullopt;
 		}
 	}
+	else if (binding.starts_with("Full"))
+	{
+		const auto axis_name=binding.substr(4);
+		for(u32 i=0;i<std::size(s_axis_setting_names);++i)
+		{
+			if(axis_name==s_axis_setting_names[i])
+			{
+				key.source_subtype=InputSubclass::ControllerAxis;
+				key.data=i;
+				key.modifier=InputModifier::FullAxis;
+				return key;
+			}
+		}
+	}
 	else if (binding[0] == '+' || binding[0] == '-')
 	{
 		// likely an axis
@@ -364,7 +378,7 @@ TinyString XInputSource::ConvertKeyToString(InputBindingKey key, bool display, b
 	{
 		if (key.source_subtype == InputSubclass::ControllerAxis && key.data < std::size(s_axis_setting_names))
 		{
-			const char modifier = key.modifier == InputModifier::Negate ? '-' : '+';
+			const char* modifier = key.modifier == InputModifier::FullAxis ? (display ? "Full " : "Full") : key.modifier == InputModifier::Negate ? "-" : "+";
 			if (display)
 				ret.format("XInput-{} {}{}", static_cast<u32>(key.source_index), modifier, s_axis_names[key.data]);
 			else
