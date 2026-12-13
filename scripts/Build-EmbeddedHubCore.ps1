@@ -156,7 +156,7 @@ foreach($symbol in @(
   throw "HUB_PS2_REQUIRED_EXPORT_MISSING=$symbol"
  }
 }
-Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=12"
+Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=16"
 # Publish the exact, validated DLL directory for the single APPX orchestrator.
 # Never guess where MSBuild wrote the DLL or copy a stale standalone binary.
 $runtimeMarker=Join-Path $output "embedded-runtime-dir.txt"
