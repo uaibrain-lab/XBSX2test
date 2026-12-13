@@ -9,6 +9,12 @@
 #include "UWPHost.h"
 #include "HubSharedHome.h"
 #include "pcsx2/VMManager.h"
+#include "pcsx2/Achievements.h"
+#include "pcsx2/CDVD/CDVDcommon.h"
+#include "pcsx2/ImGui/ImGuiManager.h"
+#include "pcsx2/MTGS.h"
+#include "pcsx2/SIO/Sio.h"
+#include "common/Error.h"
 #include "common/FileSystem.h"
 #include <windows.h>
 #include <winrt/Windows.UI.Core.h>
@@ -28,6 +34,7 @@ std::atomic<bool> s_attached{false};
 std::atomic<bool> s_boot_queued{false};
 std::atomic<bool> s_exit_after_boot{false};
 std::atomic<bool> s_save_on_exit{true};
+std::atomic<int> s_menu_result{UAIBRAIN_PS2_MENU_IDLE};
 // A failed C ABI callback must not unwind into the Hub's different runtime.
 // Keep the VM unavailable until a fresh app launch can rebuild host state.
 std::atomic<bool> s_bridge_faulted{false};
@@ -135,6 +142,8 @@ UaiBrainPs2BootResultV2 boot_disc(const wchar_t* game,
    params.save_state=state;
  }
  s_exit_after_boot.store(false,std::memory_order_release);
+ s_menu_result.store(UAIBRAIN_PS2_MENU_IDLE,std::memory_order_release);
+ ImGuiManager::SetEmbeddedMenuSnapshot(0);
  s_boot_queued.store(true,std::memory_order_release);
  try {
   g_emu_thread->startVM(std::move(params));
@@ -192,6 +201,30 @@ void request_exit(){
   bridge_fault("UAIBRAIN_PS2_CORE_EXIT_EXCEPTION");
  }
 }
+// Only the owning UI thread submits; the CPU thread executes and publishes results.
+bool submit_menu(std::function<int()> action) {
+ if(!ready() || !VMManager::HasValidVM() ||
+    s_menu_result.load(std::memory_order_acquire)==UAIBRAIN_PS2_MENU_PENDING)return false;
+ const int previous=s_menu_result.exchange(UAIBRAIN_PS2_MENU_PENDING,std::memory_order_acq_rel);
+ try {
+  if(g_emu_thread->queueEmbeddedCommand([action=std::move(action)](){
+   int outcome=UAIBRAIN_PS2_MENU_FAILED;
+   try {
+    if(VMManager::HasValidVM())outcome=action();
+    if(VMManager::GetState()==VMState::Paused && MTGS::IsOpen()) MTGS::PresentCurrentFrame();
+   } catch(...) {
+    OutputDebugStringA("PS2 native menu command failed\n");
+   }
+   s_menu_result.store(outcome,std::memory_order_release);
+  }))return true;
+ } catch(...) {}
+ s_menu_result.store(previous,std::memory_order_release);
+ return false;
+}
+bool ui_thread() {
+ const auto window=winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread();
+ return window && window.Dispatcher().HasThreadAccess();
+}
 const UaiBrainPs2CoreApiV2 s_api{
  UAIBRAIN_PS2_CORE_ABI_V2,sizeof(UaiBrainPs2CoreApiV2),
  attach_panel,ready,boot_disc,pump_ui,has_vm,request_exit
@@ -234,6 +267,8 @@ int uaibrain_ps2_core_release_v2(void){
    return 0; // Never grant another engine ownership of live resources.
   }
   // CPUThreadShutdown joins save writers and GS before reporting completion.
+  ImGuiManager::SetEmbeddedMenuSnapshot(0);
+  s_menu_result.store(UAIBRAIN_PS2_MENU_IDLE,std::memory_order_release);
   s_window_bound=false;
   s_attached.store(false,std::memory_order_release);
   s_boot_queued.store(false,std::memory_order_release);
@@ -243,4 +278,107 @@ int uaibrain_ps2_core_release_v2(void){
   bridge_fault("UAIBRAIN_PS2_CORE_RELEASE_EXCEPTION");
   return 0;
  }
+}
+
+int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
+ try {
+  if(!ui_thread())return 0;
+  if(command==UAIBRAIN_PS2_MENU_CHANGE_DISC || command<UAIBRAIN_PS2_MENU_PAUSE ||
+     command>UAIBRAIN_PS2_MENU_EJECT_DISC)return 0;
+  if(command==UAIBRAIN_PS2_MENU_SWAP_CARDS || command==UAIBRAIN_PS2_MENU_ADJUST_SETTING)
+   return 0; // Not implemented; never acknowledge a no-op.
+  if((command==UAIBRAIN_PS2_MENU_SAVE_SLOT || command==UAIBRAIN_PS2_MENU_LOAD_SLOT ||
+      command==UAIBRAIN_PS2_MENU_LOAD_BACKUP) && (slot<1||slot>10))return 0;
+  return submit_menu([command,slot]()->int{
+   const auto state=VMManager::GetState();
+   if(command==UAIBRAIN_PS2_MENU_PAUSE || command==UAIBRAIN_PS2_MENU_RESUME){
+    if(state!=VMState::Running && state!=VMState::Paused)return UAIBRAIN_PS2_MENU_FAILED;
+    const bool pause=command==UAIBRAIN_PS2_MENU_PAUSE;
+    if((state==VMState::Paused)!=pause)VMManager::SetPaused(pause);
+    return VMManager::GetState()==(pause?VMState::Paused:VMState::Running)
+      ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+   }
+   if(state!=VMState::Paused)return UAIBRAIN_PS2_MENU_FAILED;
+   switch(command){
+    case UAIBRAIN_PS2_MENU_SAVE_SLOT:{
+     bool failed=false;
+     // Synchronous compression on CPU thread: success means the native write returned.
+     VMManager::WaitForSaveStateFlush();
+     VMManager::SaveStateToSlot(slot,false,[&failed](const std::string&){failed=true;});
+     return failed?UAIBRAIN_PS2_MENU_FAILED:UAIBRAIN_PS2_MENU_SUCCEEDED;
+    }
+    case UAIBRAIN_PS2_MENU_LOAD_SLOT:
+    case UAIBRAIN_PS2_MENU_LOAD_BACKUP:{
+     if(Achievements::IsHardcoreModeActive())return UAIBRAIN_PS2_MENU_HARDCORE;
+     VMManager::WaitForSaveStateFlush();
+     Error error;
+     return VMManager::LoadStateFromSlot(slot,command==UAIBRAIN_PS2_MENU_LOAD_BACKUP,&error)
+       ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+    }
+    case UAIBRAIN_PS2_MENU_RESET:
+     return VMManager::RequestReset()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+    case UAIBRAIN_PS2_MENU_TOGGLE_LIMITER:
+     if(Achievements::IsHardcoreModeActive())return UAIBRAIN_PS2_MENU_HARDCORE;
+     VMManager::SetLimiterMode(VMManager::GetLimiterMode()==LimiterModeType::Unlimited
+       ?LimiterModeType::Nominal:LimiterModeType::Unlimited);
+     return UAIBRAIN_PS2_MENU_SUCCEEDED;
+    case UAIBRAIN_PS2_MENU_TOGGLE_RENDERER:
+     MTGS::ToggleSoftwareRendering();
+     MTGS::WaitGS(false);
+     return MTGS::IsOpen()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+    case UAIBRAIN_PS2_MENU_EJECT_DISC:
+     if(MemcardBusy::IsBusy())return UAIBRAIN_PS2_MENU_FAILED;
+     return VMManager::ChangeDisc(CDVD_SourceType::NoDisc,{})
+       ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+    default:return UAIBRAIN_PS2_MENU_FAILED;
+   }
+  })?1:0;
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_result_v2(void){
+ if(!ready() && s_menu_result.load(std::memory_order_acquire)==UAIBRAIN_PS2_MENU_PENDING)
+  return UAIBRAIN_PS2_MENU_FAILED;
+ return s_menu_result.load(std::memory_order_acquire);
+}
+
+int uaibrain_ps2_core_menu_paused_v2(void){
+ if(!ready())return -1;
+ const auto state=VMManager::GetState();
+ return state==VMState::Paused?1:state==VMState::Running?0:-1;
+}
+
+int uaibrain_ps2_core_menu_overlay_v2(uint32_t snapshot){
+ try {
+  if(!ui_thread() || !ready())return 0;
+  const bool changed=ImGuiManager::SetEmbeddedMenuSnapshot(snapshot);
+  if(changed && VMManager::GetState()==VMState::Paused)
+   g_emu_thread->queueEmbeddedCommand([](){
+    if(VMManager::GetState()==VMState::Paused && MTGS::IsOpen())MTGS::PresentCurrentFrame();
+   });
+  return 1;
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_disc_v2(const wchar_t* absolute_disc_path){
+ try {
+  if(!ui_thread() || !ready())return 0;
+  auto path=utf8_path(absolute_disc_path);
+  if(path.empty() || !VMManager::IsDiscFileName(path) || !FileSystem::FileExists(path.c_str()))return 0;
+  return submit_menu([path=std::move(path)]()mutable->int{
+   if(VMManager::GetState()!=VMState::Paused || MemcardBusy::IsBusy())return UAIBRAIN_PS2_MENU_FAILED;
+   return VMManager::ChangeDisc(CDVD_SourceType::Iso,std::move(path))
+     ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+  })?1:0;
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_exit_save_v2(int save_state){
+ try {
+  if(!ui_thread() || !ready() || VMManager::GetState()!=VMState::Paused ||
+     (save_state!=0 && save_state!=1) ||
+     s_menu_result.load(std::memory_order_acquire)==UAIBRAIN_PS2_MENU_PENDING)return 0;
+  s_save_on_exit.store(save_state!=0,std::memory_order_release);
+  return 1;
+ } catch(...) {return 0;}
 }
