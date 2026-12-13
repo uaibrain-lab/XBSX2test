@@ -58,6 +58,10 @@ namespace ImGuiManager
 
 	/// Renders any on-screen display elements.
 	void RenderOSD();
+#ifdef WINRT_XBOX
+	// UI thread publishes the snapshot; only the GS thread draws it.
+	bool SetEmbeddedMenuSnapshot(u32 snapshot);
+#endif
 
 	/// Returns the scale of all on-screen elements.
 	float GetGlobalScale();
