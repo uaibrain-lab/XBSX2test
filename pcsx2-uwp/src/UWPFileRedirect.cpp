@@ -53,11 +53,26 @@ DWORD WINAPI GetFileAttributesW_FromApp(LPCWSTR name)
 wchar_t *Widen(LPCSTR s)
 {
    if (!s)
+   {
+      SetLastError(ERROR_INVALID_PARAMETER);
       return NULL;
-   int n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
-   wchar_t *w = (wchar_t*)malloc(n * sizeof(wchar_t));
-   if (w)
-      MultiByteToWideChar(CP_ACP, 0, s, -1, w, n);
+   }
+   const int n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
+   if (n <= 0)
+      return NULL;
+   wchar_t *w = (wchar_t*)malloc(static_cast<size_t>(n) * sizeof(wchar_t));
+   if (!w)
+   {
+      SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+      return NULL;
+   }
+   if (!MultiByteToWideChar(CP_ACP, 0, s, -1, w, n))
+   {
+      const DWORD error = GetLastError();
+      free(w);
+      SetLastError(error);
+      return NULL;
+   }
    return w;
 }
 
@@ -68,10 +83,9 @@ wchar_t *Widen(LPCSTR s)
 static void Note(LPCWSTR what, LPCWSTR name, DWORD err)
 {
    static LONG told;
-   static wchar_t logPath[MAX_PATH + 64];
+   wchar_t logPath[MAX_PATH + 64] = {};
    if (!name || InterlockedIncrement(&told) > 50)
       return;
-   if (!logPath[0])
    {
       try
       {
@@ -90,7 +104,10 @@ static void Note(LPCWSTR what, LPCWSTR name, DWORD err)
    int len = snprintf(line, sizeof(line), "%ls failed (error %lu): %ls\r\n", what, err, name);
    DWORD wrote;
    if (len > 0)
-      WriteFile(f, line, (DWORD)len, &wrote, NULL);
+   {
+      const DWORD bytes = static_cast<DWORD>(len < static_cast<int>(sizeof(line)) ? len : sizeof(line) - 1);
+      WriteFile(f, line, bytes, &wrote, NULL);
+   }
    CloseHandle(f);
 }
 
@@ -171,6 +188,8 @@ HANDLE WINAPI CreateFileA_FromApp(LPCSTR name, DWORD access, DWORD share, LPSECU
       DWORD disposition, DWORD flags, HANDLE templ)
 {
    wchar_t *w = Widen(name);
+   if (!w)
+      return INVALID_HANDLE_VALUE;
    HANDLE h   = CreateFileW_FromApp(w, access, share, sa, disposition, flags, templ);
    DWORD err  = GetLastError();
    free(w);
@@ -181,6 +200,8 @@ HANDLE WINAPI CreateFileA_FromApp(LPCSTR name, DWORD access, DWORD share, LPSECU
 DWORD WINAPI GetFileAttributesA_FromApp(LPCSTR name)
 {
    wchar_t *w = Widen(name);
+   if (!w)
+      return INVALID_FILE_ATTRIBUTES;
    DWORD a    = GetFileAttributesW_FromApp(w);
    DWORD err  = GetLastError();
    free(w);
@@ -210,14 +231,17 @@ BOOL WINAPI SetFileAttributesW_FromApp(LPCWSTR name, DWORD attributes)
 }
 
 /* Saving through a temporary file and renaming it over the old one (save files, states, memory cards, the
- * settings). MoveFileFromAppW never replaces, so an existing target is replaced with ReplaceFileFromAppW, or
- * deleted first when that is refused; another drive means copy and delete, as MOVEFILE_COPY_ALLOWED asks. */
+ * settings). ReplaceFileFromAppW is the only replacement path; never delete an existing target to retry.
+ * Cross-volume copies must not overwrite an existing destination. Fail safely rather than risk a save. */
 BOOL WINAPI MoveFileExW_FromApp(LPCWSTR from, LPCWSTR to, DWORD flags)
 {
    from = Plain(from);
    to   = Plain(to);
-   if (!to)
-      return DeleteFileFromAppW(from);
+   if (!from || !to || (flags & MOVEFILE_DELAY_UNTIL_REBOOT))
+   {
+      SetLastError(ERROR_INVALID_PARAMETER);
+      return FALSE;
+   }
    if (MoveFileFromAppW(from, to))
       return TRUE;
    DWORD err = GetLastError();
@@ -225,13 +249,12 @@ BOOL WINAPI MoveFileExW_FromApp(LPCWSTR from, LPCWSTR to, DWORD flags)
    {
       if (ReplaceFileFromAppW(to, from, NULL, REPLACEFILE_IGNORE_MERGE_ERRORS, NULL, NULL))
          return TRUE;
-      if (DeleteFileFromAppW(to) && MoveFileFromAppW(from, to))
-         return TRUE;
+      // No destructive fallback: leave the original target intact on failure.
       err = GetLastError();
    }
    else if ((flags & MOVEFILE_COPY_ALLOWED) && err == ERROR_NOT_SAME_DEVICE)
    {
-      if (CopyFileFromAppW(from, to, !(flags & MOVEFILE_REPLACE_EXISTING)) && DeleteFileFromAppW(from))
+      if (CopyFileFromAppW(from, to, TRUE) && DeleteFileFromAppW(from))
          return TRUE;
       err = GetLastError();
    }
@@ -287,15 +310,20 @@ extern "C" unsigned uwp_redirect_file_apis(void *module)
    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
       return 0;
    IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS*)(base + dos->e_lfanew);
+   if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_IMPORT)
+      return 0;
    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
    if (!dir.VirtualAddress)
       return 0;
    for (IMAGE_IMPORT_DESCRIPTOR *imp = (IMAGE_IMPORT_DESCRIPTOR*)(base + dir.VirtualAddress);
          imp->Name; imp++)
    {
+      // A loaded IAT contains resolved pointers, not name RVAs. Without a separate
+      // lookup table we cannot safely identify imports by name.
+      if (!imp->OriginalFirstThunk || !imp->FirstThunk)
+         continue;
       IMAGE_THUNK_DATA *thunk = (IMAGE_THUNK_DATA*)(base + imp->FirstThunk);
-      IMAGE_THUNK_DATA *names = (IMAGE_THUNK_DATA*)(base +
-            (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
+      IMAGE_THUNK_DATA *names = (IMAGE_THUNK_DATA*)(base + imp->OriginalFirstThunk);
       for (; names->u1.AddressOfData; names++, thunk++)
       {
          if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal))
