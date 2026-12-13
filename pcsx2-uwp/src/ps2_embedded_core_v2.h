@@ -99,6 +99,9 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_disc_v2(const wchar_t* absolu
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_exit_save_v2(int save_state);
 // Create an exclusively owned sparse HDD image in the host library's LocalFolder.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_create_hdd_v2(const wchar_t* filename, unsigned gib);
+// Library-only card operations; no overwrite, no active VM.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_create_card_v2(const wchar_t* filename, int kind);
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_backup_card_v2(const wchar_t* source_name, const wchar_t* destination_name);
 #ifdef __cplusplus
 }
 #endif
