@@ -50,6 +50,8 @@
 #include <cstring>
 #include <future>
 #include <initializer_list>
+#include <array>
+#include <tuple>
 #include <windows.ui.xaml.media.dxinterop.h>
 #include <dxgi1_2.h>
 
@@ -1029,6 +1031,8 @@ bool UWPHost::InitializeConfig()
 				if(jadyx_settings.GetIntValue(page,key,&value) && value>=0 && static_cast<size_t>(value)<std::size(speeds))
 					s_base_settings_interface->SetFloatValue("Framerate",native_key,speeds[value]);
 			};
+			apply_bool("Graphics", "SyncToHostRefreshRate", "EmuCore/GS", "SyncToHostRefreshRate");
+			apply_bool("Graphics", "UseVSyncForTiming", "EmuCore/GS", "UseVSyncForTiming");
 			apply_bool("Graphics", "SoftwareMipmaps", "EmuCore/GS", "mipmap");
 			apply_bool("Graphics", "UseDebugDevice", "EmuCore/GS", "UseDebugDevice");
 			apply_bool("Graphics", "UseDebugBlend", "EmuCore/GS", "UseDebugBlend");
@@ -1154,7 +1158,7 @@ bool UWPHost::InitializeConfig()
 			apply_bool("System", "InhibitScreensaver", "EmuCore", "InhibitScreensaver");
 			apply_bool("System", "WarnAboutUnsafeSettings", "EmuCore", "WarnAboutUnsafeSettings");
 			apply_bool("System", "ManuallySetRealTimeClock", "EmuCore", "ManuallySetRealTimeClock");
-			apply_offset("System", "RtcYear", "EmuCore", "RtcYear", 0, 99, 2000);
+			apply_int("System", "RtcYear", "EmuCore", "RtcYear", 0, 99);
 			apply_int("System", "RtcMonth", "EmuCore", "RtcMonth", 1, 12);
 			apply_int("System", "RtcDay", "EmuCore", "RtcDay", 1, 31);
 			apply_int("System", "RtcHour", "EmuCore", "RtcHour", 0, 23);
@@ -1214,15 +1218,30 @@ bool UWPHost::InitializeConfig()
 			apply_int("Achievements", "OverlayPosition", "Achievements", "OverlayPosition", 0, 8);
 			apply_int("Achievements", "NotificationsDuration", "Achievements", "NotificationsDuration", 3, 30);
 			apply_int("Achievements", "LeaderboardsDuration", "Achievements", "LeaderboardsDuration", 3, 30);
-			apply_bool("Saves", "Slot3", "MemoryCards", "Slot3_Enable");
-			apply_bool("Saves", "Slot4", "MemoryCards", "Slot4_Enable");
-			apply_bool("Saves", "Slot5", "MemoryCards", "Slot5_Enable");
-			apply_bool("Saves", "Slot6", "MemoryCards", "Slot6_Enable");
-			apply_bool("Saves", "Slot7", "MemoryCards", "Slot7_Enable");
-			apply_bool("Saves", "Slot8", "MemoryCards", "Slot8_Enable");
+			apply_bool("Saves", "Slot3", "MemoryCards", "Multitap1_Slot2_Enable");
+			apply_bool("Saves", "Slot4", "MemoryCards", "Multitap1_Slot3_Enable");
+			apply_bool("Saves", "Slot5", "MemoryCards", "Multitap1_Slot4_Enable");
+			apply_bool("Saves", "Slot6", "MemoryCards", "Multitap2_Slot2_Enable");
+			apply_bool("Saves", "Slot7", "MemoryCards", "Multitap2_Slot3_Enable");
+			apply_bool("Saves", "Slot8", "MemoryCards", "Multitap2_Slot4_Enable");
 			apply_bool("Saves", "BackupSavestate", "EmuCore", "BackupSavestate");
 			apply_int("Saves", "CompressionType", "EmuCore", "SavestateCompressionType", 0, 2);
 			apply_int("Saves", "CompressionLevel", "EmuCore", "SavestateCompressionRatio", 0, 3);
+			apply_index("Audio", "ExpandBlockSize", "SPU2/Output", "ExpandBlockSize", {128,256,512,1024,2048,4096,8192});
+			apply_float("Audio", "ExpandCircularWrap", "SPU2/Output", "ExpandCircularWrap", 0, 360, 1.0f);
+			const auto apply_signed_percent = [&](const char* key) {
+				int value;
+				if(jadyx_settings.GetIntValue("Audio",key,&value) && value>=0 && value<=200)
+					s_base_settings_interface->SetFloatValue("SPU2/Output",key,(value-100)/100.0f);
+			};
+			apply_signed_percent("ExpandShift");
+			apply_signed_percent("ExpandFocus");
+			apply_float("Audio", "ExpandDepth", "SPU2/Output", "ExpandDepth", 0, 500, 0.01f);
+			apply_float("Audio", "ExpandCenterImage", "SPU2/Output", "ExpandCenterImage", 0, 100, 0.01f);
+			apply_float("Audio", "ExpandFrontSeparation", "SPU2/Output", "ExpandFrontSeparation", 0, 1000, 0.01f);
+			apply_float("Audio", "ExpandRearSeparation", "SPU2/Output", "ExpandRearSeparation", 0, 1000, 0.01f);
+			apply_int("Audio", "ExpandLowCutoff", "SPU2/Output", "ExpandLowCutoff", 0, 100);
+			apply_int("Audio", "ExpandHighCutoff", "SPU2/Output", "ExpandHighCutoff", 0, 100);
 			int aspect = -1;
 			static constexpr const char* aspects[] = {"Auto 4:3/3:2", "4:3", "16:9", "Stretch"};
 			if (jadyx_settings.GetIntValue("Graphics", "Aspect", &aspect) && aspect >= 0 && aspect < 4)
@@ -1244,31 +1263,37 @@ bool UWPHost::InitializeConfig()
 			apply_bool("Saves", "Slot1", "MemoryCards", "Slot1_Enable");
 			apply_bool("Saves", "Slot2", "MemoryCards", "Slot2_Enable");
 			apply_bool("Saves", "SaveOnShutdown", "EmuCore", "SaveStateOnShutdown");
-			const auto apply_pad_percent = [&](const char* key, const char* native_key, int max) {
-				int value = -1;
-				if (jadyx_settings.GetIntValue("Controls", key, &value) && value >= 0 && value <= max)
-					s_base_settings_interface->SetFloatValue("Pad1", native_key, static_cast<float>(value) / 100.0f);
-			};
-			apply_pad_percent("Deadzone", "Deadzone", 50);
-			apply_pad_percent("VibrationLarge", "LargeMotorScale", 100);
-			apply_pad_percent("VibrationSmall", "SmallMotorScale", 100);
-			// Same binding names as the native DualShock2 and SDL/XInput sources.
-			// Preserve the existing backend and player identity; never disable input.
+			apply_bool("Controls", "Multitap1", "Pad", "MultitapPort1");
+			apply_bool("Controls", "Multitap2", "Pad", "MultitapPort2");
 			const char* pad_keys[] = {"Cross","Circle","Square","Triangle","L1","R1","L2","R2","L3","R3","Select","Start","Up","Down","Left","Right","LUp","LDown","LLeft","LRight","RUp","RDown","RLeft","RRight"};
 			const char* sdl_bindings[] = {"FaceSouth","FaceEast","FaceWest","FaceNorth","LeftShoulder","RightShoulder","+LeftTrigger","+RightTrigger","LeftStick","RightStick","Back","Start","DPadUp","DPadDown","DPadLeft","DPadRight","-LeftY","+LeftY","-LeftX","+LeftX","-RightY","+RightY","-RightX","+RightX"};
 			const char* xinput_bindings[] = {"A","B","X","Y","LeftShoulder","RightShoulder","+LeftTrigger","+RightTrigger","LeftStick","RightStick","Back","Start","DPadUp","DPadDown","DPadLeft","DPadRight","-LeftY","+LeftY","-LeftX","+LeftX","-RightY","+RightY","-RightX","+RightX"};
 			static_assert(std::size(pad_keys) == std::size(sdl_bindings) && std::size(pad_keys) == std::size(xinput_bindings));
 			const bool use_xinput = s_base_settings_interface->GetStringValue("InputSources", "PreferredControllerSource", "SDL") == "XInput";
 			const bool source_enabled = s_base_settings_interface->GetBoolValue("InputSources", use_xinput ? "XInput" : "SDL", !use_xinput);
-			if (source_enabled && s_base_settings_interface->GetStringValue("Pad1", "Type", "DualShock2") == "DualShock2") {
-				const std::string prefix = use_xinput ? "XInput-0/" : "SDL-0/";
-				for (size_t i = 0; i < std::size(pad_keys); ++i) {
-					int binding = -1;
-					const auto key = std::string("Bind_") + pad_keys[i];
-					if (jadyx_settings.GetIntValue("Controls", key.c_str(), &binding) &&
-						binding >= 0 && static_cast<size_t>(binding) < std::size(pad_keys)) {
-						const std::string value = prefix + (use_xinput ? xinput_bindings[binding] : sdl_bindings[binding]);
-						s_base_settings_interface->SetStringValue("Pad1", pad_keys[i], value.c_str());
+			for (unsigned pad=0; pad<8; ++pad) {
+				const auto section=Pad::GetConfigSection(pad);
+				const auto profile_prefix=pad==0?std::string():fmt::format("P{}_",pad+1);
+				const auto profile_key=[&](const char* key){return profile_prefix+key;};
+				const auto type_key=profile_key("ControllerType");
+				int type;
+				if(jadyx_settings.GetIntValue("Controls",type_key.c_str(),&type) && (type==0||type==1))
+					s_base_settings_interface->SetStringValue(section.c_str(),"Type",type?"DualShock2":"None");
+				for(const auto& [key,native_key,maximum]: std::array<std::tuple<const char*,const char*,int>,3>{{
+					{"Deadzone","Deadzone",50},{"VibrationLarge","LargeMotorScale",100},{"VibrationSmall","SmallMotorScale",100}}}) {
+					const auto profile=profile_key(key);
+					apply_float("Controls",profile.c_str(),section.c_str(),native_key,0,maximum,0.01f);
+				}
+				if(!source_enabled || s_base_settings_interface->GetStringValue(section.c_str(),"Type",pad==0?"DualShock2":"None")!="DualShock2")continue;
+				const auto prefix=fmt::format("{}-{}/",use_xinput?"XInput":"SDL",pad);
+				for(size_t i=0;i<std::size(pad_keys);++i) {
+					int binding;
+					const auto key=profile_prefix+"Bind_"+pad_keys[i];
+					if(!jadyx_settings.GetIntValue("Controls",key.c_str(),&binding) || binding<0 || binding>24)continue;
+					if(binding==24)s_base_settings_interface->SetStringValue(section.c_str(),pad_keys[i],"");
+					else {
+						const auto value=prefix+(use_xinput?xinput_bindings[binding]:sdl_bindings[binding]);
+						s_base_settings_interface->SetStringValue(section.c_str(),pad_keys[i],value.c_str());
 					}
 				}
 			}
@@ -1295,22 +1320,23 @@ bool UWPHost::InitializeConfig()
 				else Console.Error("Jadyx: selected PS2 BIOS failed native validation.");
 			}
 			if (local_folder("MemoryCards", "memcards")) {
-				const auto folder = Path::Combine(EmuFolders::DataRoot, "memcards");
-				const auto card1 = jadyx_settings.GetStringValue("Saves", "Card1File", "");
-				const auto card2 = jadyx_settings.GetStringValue("Saves", "Card2File", "");
-				const auto valid_card = [&](const std::string& name) {
-					return safe_name(name) && name.ends_with(".ps2") &&
-						FileMcd_IsMemoryCardFormatted(Path::Combine(folder, name));
-				};
-				const auto old1 = s_base_settings_interface->GetStringValue("MemoryCards", "Slot1_Filename", "Mcd001.ps2");
-				const auto old2 = s_base_settings_interface->GetStringValue("MemoryCards", "Slot2_Filename", "Mcd002.ps2");
-				const std::string selected1 = valid_card(card1) ? card1 : old1;
-				const std::string selected2 = valid_card(card2) ? card2 : old2;
-				// Windows filenames are case-insensitive. Never mount the same file twice.
-				if (_stricmp(selected1.c_str(), selected2.c_str()) != 0) {
-					if (selected1 != old1) s_base_settings_interface->SetStringValue("MemoryCards", "Slot1_Filename", selected1.c_str());
-					if (selected2 != old2) s_base_settings_interface->SetStringValue("MemoryCards", "Slot2_Filename", selected2.c_str());
-				} else Console.Error("Jadyx: duplicate memory card selection ignored.");
+				const auto folder=Path::Combine(EmuFolders::DataRoot,"memcards");
+				std::array<std::string,8> selected{}, original{}, native_keys{};
+				for(unsigned slot=0;slot<8;++slot){
+					native_keys[slot]=slot<2?fmt::format("Slot{}",slot+1):fmt::format("Multitap{}_Slot{}",FileMcd_GetMtapPort(slot)+1,FileMcd_GetMtapSlot(slot)+1);
+					const auto filename_key=native_keys[slot]+"_Filename";
+					original[slot]=s_base_settings_interface->GetStringValue("MemoryCards",filename_key.c_str(),FileMcd_GetDefaultName(slot).c_str());
+					selected[slot]=original[slot];
+					const auto choice=jadyx_settings.GetStringValue("Saves",fmt::format("Card{}File",slot+1).c_str(),"");
+					if(safe_name(choice) && FileMcd_IsMemoryCardFormatted(Path::Combine(folder,choice)))selected[slot]=choice;
+				}
+				bool duplicate=false;
+				for(unsigned i=0;i<8;++i)for(unsigned j=i+1;j<8;++j)
+					if(!selected[i].empty() && _stricmp(selected[i].c_str(),selected[j].c_str())==0)duplicate=true;
+				if(!duplicate){
+					for(unsigned slot=0;slot<8;++slot)if(selected[slot]!=original[slot])
+						s_base_settings_interface->SetStringValue("MemoryCards",(native_keys[slot]+"_Filename").c_str(),selected[slot].c_str());
+				}else Console.Error("Jadyx: duplicate memory card selection ignored.");
 			}
 
 		}
