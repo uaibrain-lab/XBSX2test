@@ -102,6 +102,11 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_create_hdd_v2(const wchar_t* filen
 // Library-only card operations; no overwrite, no active VM.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_create_card_v2(const wchar_t* filename, int kind);
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_backup_card_v2(const wchar_t* source_name, const wchar_t* destination_name);
+// Offline native catalogues. Index -1 queries count; USB options -2 = not applicable.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_usb_subtypes_v2(int type, int index, wchar_t* label, uint32_t capacity);
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_audio_options_v2(int backend, int kind, const char* driver_token, int index, char* token, uint32_t token_capacity, wchar_t* label, uint32_t label_capacity);
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_usb_options_v2(int type, int subtype, const char* setting_name, int index, char* token, uint32_t token_capacity, wchar_t* label, uint32_t label_capacity);
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_usb_binding_v2(int type, int subtype, int index, char* identity, uint32_t identity_capacity, wchar_t* label, uint32_t label_capacity);
 #ifdef __cplusplus
 }
 #endif
