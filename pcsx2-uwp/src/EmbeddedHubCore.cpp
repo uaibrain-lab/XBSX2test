@@ -54,8 +54,8 @@ std::string utf8_path(const wchar_t* path) {
 
 int attach_panel(void* abi,uint32_t width,uint32_t height) {
  if(!abi||width<64||height<64||width>4096||height>4096)return 0;
- std::lock_guard<std::mutex> guard(s_start_mutex);
- if(s_bridge_faulted.load(std::memory_order_acquire))return 0;
+ std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
+ if(!guard.owns_lock()||s_bridge_faulted.load(std::memory_order_acquire))return 0;
  if(s_attached.load())return 1;
  try {
   const auto window=winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread();
@@ -222,14 +222,18 @@ int uaibrain_ps2_core_release_v2(void){
  try {
   const auto window=winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread();
   if(!window || !window.Dispatcher().HasThreadAccess()) return 0;
-  std::lock_guard<std::mutex> guard(s_start_mutex);
+  std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
+  if(!guard.owns_lock()) return 0;
   if(!s_window_bound) return 1;
   // Do not destroy a VM while boot is pending or while saves are in progress.
   if(g_emu_thread && g_emu_thread->isRunning() &&
      (VMManager::GetState()!=VMState::Shutdown ||
       UWPHost::GetEmbeddedBootState()==UWPHost::EmbeddedBootState::Starting)) return 0;
-  UWPHost::Shutdown();
-  VMManager::WaitForSaveStateFlush();
+  if(!UWPHost::Shutdown()){
+   bridge_fault("UAIBRAIN_PS2_CORE_TEARDOWN_TIMEOUT");
+   return 0; // Never grant another engine ownership of live resources.
+  }
+  // CPUThreadShutdown joins save writers and GS before reporting completion.
   s_window_bound=false;
   s_attached.store(false,std::memory_order_release);
   s_boot_queued.store(false,std::memory_order_release);
