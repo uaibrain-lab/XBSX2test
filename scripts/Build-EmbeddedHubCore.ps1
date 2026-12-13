@@ -147,18 +147,7 @@ foreach($symbol in @(
  'uaibrain_ps2_core_menu_submit_v2','uaibrain_ps2_core_menu_result_v2','uaibrain_ps2_core_menu_paused_v2',
  'uaibrain_ps2_core_menu_overlay_v2','uaibrain_ps2_core_menu_disc_v2','uaibrain_ps2_core_menu_exit_save_v2'
 )){
- if($exports -notmatch ('(?m)\b'+[regex]::Escape($symbol)+'\s*
-# Never guess where MSBuild wrote the DLL or copy a stale standalone binary.
-$runtimeMarker=Join-Path $output "embedded-runtime-dir.txt"
-[IO.File]::WriteAllText($runtimeMarker,$runtimeOutput,[Text.UTF8Encoding]::new($false))
-Write-Host "HUB_PS2_RUNTIME_MARKER=$runtimeMarker"
-Write-Host "HUB_PS2_EMBEDDED_BUILD_OK" -ForegroundColor Green
-Write-Host "HUB_PS2_EMBEDDED_DLL=$dll"
-Write-Host "HUB_PS2_EMBEDDED_IMPLIB=$lib"
-Write-Host "HUB_PS2_EMBEDDED_RUNTIME_DIR=$runtimeOutput"
-Write-Host "HUB_PS2_FORK_SOURCE_DIR=$root"
-Write-Host "ONE_APPX=yes; gameplay hardware validation pending"
-)){
+ if($exports -notmatch ('(?m)\b'+[regex]::Escape($symbol)+'\s*$')){
   throw "HUB_PS2_REQUIRED_EXPORT_MISSING=$symbol"
  }
 }
