@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Achievements.h"
+#include "AraraAchievementMemory.h"
 #include "BuildVersion.h"
 #include "CDVD/CDVD.h"
 #include "Elfheader.h"
@@ -803,6 +804,8 @@ void Achievements::IdleUpdate()
 
 void Achievements::FrameUpdate()
 {
+    if (VMManager::Internal::HasBootedELF() && eeMem)
+        AraraAchievementMemory::Frame(eeMem->Main, Ps2MemSize::ExposedRam);
 	if (!IsActive())
 		return;
 
@@ -954,6 +957,19 @@ void Achievements::PlayAchievementSound(bool is_specific_sound_enabled, const st
 
 void Achievements::GameChanged(u32 disc_crc, u32 crc)
 {
+    // Independent offline path, including when RA is disabled or signed out.
+    if (AraraAchievementMemory::Enabled())
+    {
+        AraraAchievementMemory::Invalidate();
+        if (crc && VMManager::Internal::HasBootedELF())
+        {
+            try {
+                AraraAchievementMemory::Identify(GetGameHash(VMManager::GetCurrentELF()), crc);
+            } catch (...) {
+                AraraAchievementMemory::Invalidate();
+            }
+        }
+    }
 	std::unique_lock lock(s_achievements_mutex);
 
 	if (!IsActive())

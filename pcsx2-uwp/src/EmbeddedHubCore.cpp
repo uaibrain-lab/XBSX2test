@@ -9,6 +9,7 @@
 #include "UWPHost.h"
 #include "HubSharedHome.h"
 #include "pcsx2/VMManager.h"
+#include "pcsx2/AraraAchievementMemory.h"
 #include "common/FileSystem.h"
 #include <windows.h>
 #include <winrt/Windows.UI.Core.h>
@@ -212,13 +213,14 @@ int uaibrain_ps2_core_release_v2(void){
   const auto window=winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread();
   if(!window || !window.Dispatcher().HasThreadAccess()) return 0;
   std::lock_guard<std::mutex> guard(s_start_mutex);
-  if(!s_window_bound) return 1;
+  if(!s_window_bound) { AraraAchievementMemory::Clear(); return 1; }
   // Do not destroy a VM while boot is pending or while saves are in progress.
   if(g_emu_thread && g_emu_thread->isRunning() &&
      (VMManager::GetState()!=VMState::Shutdown ||
       UWPHost::GetEmbeddedBootState()==UWPHost::EmbeddedBootState::Starting)) return 0;
   UWPHost::Shutdown();
   VMManager::WaitForSaveStateFlush();
+  AraraAchievementMemory::Clear();
   s_window_bound=false;
   s_attached.store(false,std::memory_order_release);
   s_boot_queued.store(false,std::memory_order_release);
@@ -228,4 +230,16 @@ int uaibrain_ps2_core_release_v2(void){
   bridge_fault("UAIBRAIN_PS2_CORE_RELEASE_EXCEPTION");
   return 0;
  }
+}
+
+int uaibrain_ps2_core_bind_achievement_memory_v1(const char* hash,uint32_t crc,
+    const uint32_t* addresses,const uint32_t* widths,uint32_t count,
+    UaiBrainPs2AchievementMemorySink sink,void* context){
+ try {
+  std::lock_guard<std::mutex> guard(s_start_mutex);
+  if(s_boot_queued.load()||VMManager::GetState()!=VMState::Shutdown||
+     UWPHost::GetEmbeddedBootState()==UWPHost::EmbeddedBootState::Starting||
+     s_bridge_faulted.load())return 0;
+  return AraraAchievementMemory::Bind(hash,crc,addresses,widths,count,sink,context)?1:0;
+ } catch(...) {return 0;}
 }

@@ -51,6 +51,15 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_session_state_v2(void);
 // UI thread only, after Failed/Stopped/Idle. Joins CPU/GS and detaches host
 // callbacks before another engine may acquire the CoreWindow. 1 = released.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_release_v2(void);
+// Optional preboot memory sampler for locally authored/authorized rules.
+// Exact lowercase ELF hash and CRC; maximum 512 scalar reads from EE RAM.
+// Callback runs at guest vsync on CPU thread. Values are borrowed until return.
+// Epoch changes on game identity changes. No I/O or reentrant engine calls.
+// Context must remain alive until successful release.
+typedef void (*UaiBrainPs2AchievementMemorySink)(void*,uint64_t,const uint32_t*,uint32_t);
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_bind_achievement_memory_v1(
+ const char* hash,uint32_t crc,const uint32_t* addresses,const uint32_t* widths,
+ uint32_t count,UaiBrainPs2AchievementMemorySink sink,void* context);
 #ifdef __cplusplus
 }
 #endif
