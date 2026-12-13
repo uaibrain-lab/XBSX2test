@@ -1056,6 +1056,16 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 
 #ifdef WINRT_XBOX
 static std::atomic<u32> s_embedded_menu_snapshot{0};
+static std::mutex s_embedded_menu_values_mutex;
+static std::vector<int> s_embedded_menu_values;
+static std::vector<std::string> s_embedded_game_details;
+
+void ImGuiManager::SetEmbeddedMenuValues(std::vector<int> values, std::vector<std::string> details)
+{
+	std::lock_guard lock(s_embedded_menu_values_mutex);
+	s_embedded_menu_values = std::move(values);
+	s_embedded_game_details = std::move(details);
+}
 
 bool ImGuiManager::SetEmbeddedMenuSnapshot(u32 snapshot)
 {
@@ -1114,9 +1124,92 @@ static void DrawEmbeddedMenu()
 		draw->AddText(s_standard_font, size * scale, ImVec2(x + dx * scale, y + dy * scale), color, label);
 	};
 	text(24, 18, "Arara / PS2", 26);
-	if (detail || quick)
+	if (quick)
 	{
-		text(24, 90, tr("This page is not available in this core revision.", "Esta pagina ainda nao esta disponivel no motor.", "Esta pagina no esta disponible en este motor."), 20);
+		const unsigned bank = (snapshot >> 17) & 3u;
+		const unsigned count = bank == 1 ? 14u : 12u;
+		const auto label = [&](unsigned id) -> const char* {
+			switch(id) {
+			case 1: return tr("Volume", "Volume", "Volumen");
+		case 2: return tr("Fast-forward volume", "Volume no avanço", "Volumen rápido");
+		case 3: return tr("Mute", "Silenciar", "Silenciar");
+		case 4: return tr("Normal speed", "Velocidade normal", "Velocidad normal");
+		case 5: return tr("Fast-forward speed", "Velocidade do avanço", "Velocidad rápida");
+		case 6: return tr("Slow-motion speed", "Velocidade lenta", "Velocidad lenta");
+		case 7: return tr("Sync to display", "Sincronizar com tela", "Sincronizar pantalla");
+		case 8: return tr("VSync timing", "Temporização VSync", "Temporización VSync");
+		case 9: return tr("Widescreen patches", "Patches widescreen", "Parches panorámicos");
+		case 10: return tr("No-interlace patches", "Patches sem entrelaçamento", "Parches sin entrelazado");
+		case 11: return tr("Cheats", "Trapaças", "Trucos");
+		case 17: return tr("Internal resolution", "Resolução interna", "Resolución interna");
+		case 18: return tr("Aspect ratio", "Proporção de tela", "Relación de aspecto");
+		case 19: return tr("VSync", "VSync", "VSync");
+		case 20: return tr("Texture filtering", "Filtro de texturas", "Filtro de texturas");
+		case 21: return tr("Display filtering", "Filtro de tela", "Filtro de pantalla");
+		case 22: return tr("Deinterlacing", "Desentrelaçamento", "Desentrelazado");
+		case 23: return tr("Anisotropic filtering", "Filtro anisotrópico", "Filtro anisotrópico");
+		case 24: return tr("Blending accuracy", "Precisão de mistura", "Precisión de mezcla");
+		case 25: return tr("Texture preload", "Pré-carregar texturas", "Precargar texturas");
+		case 26: return tr("FXAA", "FXAA", "FXAA");
+		case 27: return tr("Integer scaling", "Escala inteira", "Escala entera");
+		case 28: return tr("Anti-blur", "Reduzir borrão", "Reducir desenfoque");
+		case 29: return tr("Skip duplicate frames", "Pular quadros duplicados", "Omitir cuadros duplicados");
+		case 33: return tr("FPS", "FPS", "FPS");
+		case 34: return tr("Speed", "Velocidade", "Velocidad");
+		case 35: return tr("VPS", "VPS", "VPS");
+		case 36: return tr("Resolution", "Resolução", "Resolución");
+		case 37: return tr("CPU", "CPU", "CPU");
+		case 38: return tr("GPU", "GPU", "GPU");
+		case 39: return tr("Indicators", "Indicadores", "Indicadores");
+		case 40: return tr("Frame times", "Tempo dos quadros", "Tiempo de cuadros");
+		case 41: return tr("Version", "Versão", "Versión");
+		case 42: return tr("Hardware info", "Informações do hardware", "Información de hardware");
+		case 43: return tr("Controller inputs", "Comandos do controle", "Entradas del mando");
+			default: return tr("Back","Voltar","Volver");
+			}
+		};
+		const auto value_text = [&](unsigned id, int value) -> std::string {
+			switch(id) {
+			case 3: case 7: case 8: case 9: case 10: case 11: case 19: case 26: case 27: case 28: case 29: case 33: case 34: case 35: case 36: case 37: case 38: case 39: case 40: case 41: case 42: case 43: return value ? tr("On", "Ativado", "Activado") : tr("Off", "Desativado", "Desactivado");
+		case 1: case 2: return fmt::format("{}%", value);
+		case 4: case 5: case 6: return fmt::format("{}%", value);
+		case 17: return fmt::format("{}x", value);
+		case 18: { const char* v[]={"Stretch","Auto","4:3","16:9","10:7"}; return value>=0 && value<5 ? v[value] : "?"; }
+		case 20: { const char* v[]={"Nearest","Forced","PS2","Forced / sprites"}; return value>=0 && value<4 ? v[value] : "?"; }
+		case 21: { const char* v[]={"Off","Smooth","Sharp"}; return value>=0 && value<3 ? v[value] : "?"; }
+		case 22: { const char* v[]={"Auto","Off","Weave TFF","Weave BFF","Bob TFF","Bob BFF","Blend TFF","Blend BFF","Adaptive TFF","Adaptive BFF"}; return value>=0 && value<10 ? v[value] : "?"; }
+		case 23: return value ? fmt::format("{}x",value) : tr("Off","Desativado","Desactivado");
+		case 24: { const char* v[]={"Minimum","Basic","Medium","High","Full","Maximum"}; return value>=0 && value<6 ? v[value] : "?"; }
+		case 25: { const char* v[]={"Off","Partial","Full"}; return value>=0 && value<3 ? v[value] : "?"; }
+			default: return {};
+			}
+		};
+		std::vector<int> values;
+		{ std::lock_guard lock(s_embedded_menu_values_mutex); values = s_embedded_menu_values; }
+		text(24, 52, bank==0 ? tr("General","Geral","General") : bank==1 ? tr("Graphics","Gráficos","Gráficos") : "OSD", 17);
+		const unsigned first = selected < 6 ? 0 : std::min(selected-5, count-6);
+		for(unsigned i=first;i<std::min(first+6,count);++i)
+		{
+			const unsigned id=bank*16+i;
+			const float row_y=80.0f+(i-first)*42.0f;
+			if(i==selected)draw->AddRectFilled(ImVec2(x+18*scale,y+row_y*scale),ImVec2(x+622*scale,y+(row_y+38)*scale),IM_COL32(58,67,80,255),6*scale);
+			text(32,row_y+7,i?label(id):tr("Back","Voltar","Volver"),19);
+			if(i && id<values.size()) { const auto v=value_text(id,values[id]); text(455,row_y+7,v.c_str(),18); }
+		}
+	}
+	else if(detail==1)
+	{
+		std::vector<std::string> details;
+		{ std::lock_guard lock(s_embedded_menu_values_mutex); details=s_embedded_game_details; }
+		const unsigned offset=(snapshot>>17)&32767u;
+		const unsigned start=std::min(offset, details.size()>6 ? static_cast<unsigned>(details.size()-6) : 0u);
+		draw->PushClipRect(ImVec2(x+20*scale,y+65*scale),ImVec2(x+620*scale,y+340*scale),true);
+		for(unsigned i=start;i<details.size() && i<start+6;++i)text(24,75+(i-start)*42.0f,details[i].c_str(),19);
+		draw->PopClipRect();
+	}
+	else if(detail)
+	{
+		text(24,90,tr("This page is not available in this core revision.","Esta página ainda não está disponível no motor.","Esta página no está disponible en este motor."),20);
 	}
 	else if (category < 6)
 	{
