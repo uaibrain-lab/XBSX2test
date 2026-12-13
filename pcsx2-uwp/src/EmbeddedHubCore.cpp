@@ -18,6 +18,7 @@
 #include "pcsx2/SIO/Memcard/MemoryCardFile.h"
 #include "common/SettingsInterface.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include "common/Error.h"
 #include "common/FileSystem.h"
@@ -576,5 +577,110 @@ int uaibrain_ps2_core_create_hdd_v2(const wchar_t* filename,unsigned gib){
    return 0;
   }
   return 1;
+ }catch(...){return 0;}
+}
+
+namespace {
+bool card_filename(const wchar_t* value){
+ const auto name=utf8_path(value);
+ return name.size()>4 && name.size()<=200 && name.find("..")==std::string::npos &&
+  name.find_first_of("/\\:<>\"|?*\r\n")==std::string::npos &&
+  std::none_of(name.begin(),name.end(),[](unsigned char c){return c<32||c==127;}) &&
+  _stricmp(name.c_str()+name.size()-4,".ps2")==0;
+}
+std::wstring card_root(){
+ const auto root=winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path();
+ return std::wstring(root.c_str())+L"\\memcards";
+}
+std::wstring card_stage(const std::wstring& target){
+ static std::atomic<unsigned> sequence{0};
+ return target+L".uaibrain-card-"+std::to_wstring(GetCurrentProcessId())+L"-"+
+  std::to_wstring(GetTickCount64())+L"-"+std::to_wstring(sequence.fetch_add(1));
+}
+bool card_size(LONGLONG size){
+ for(const auto n:{131072LL,8388608LL,16777216LL,33554432LL,67108864LL,8650752LL,17301504LL,34603008LL,69206016LL})
+  if(size==n)return true;
+ return false;
+}
+bool card_library_available(){
+ return !s_attached.load(std::memory_order_acquire)&&!s_window_bound&&
+ !s_bridge_faulted.load(std::memory_order_acquire);
+}
+struct CardHandle {
+ HANDLE value{INVALID_HANDLE_VALUE};
+ ~CardHandle(){if(value!=INVALID_HANDLE_VALUE)CloseHandle(value);}
+ bool Close(){if(value==INVALID_HANDLE_VALUE)return false;const auto h=value;value=INVALID_HANDLE_VALUE;return CloseHandle(h)!=FALSE;}
+};
+struct CardStage {
+ const std::wstring& path;
+ bool directory=false;
+ bool committed=false;
+ ~CardStage(){
+  if(committed)return;
+  if(directory){try{DeleteFileFromAppW((path+L"\\_pcsx2_superblock").c_str());}catch(...){}RemoveDirectoryFromAppW(path.c_str());}
+  else DeleteFileFromAppW(path.c_str());
+ }
+};
+}
+int uaibrain_ps2_core_create_card_v2(const wchar_t* filename,int kind){
+ try {
+  std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
+  if(!guard.owns_lock()||!card_library_available()||!card_filename(filename)||kind<0||kind>5)return 0;
+  const auto root=card_root();
+  if(!CreateDirectoryFromAppW(root.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return 0;
+  const auto target=root+L"\\"+filename,stage=card_stage(target);
+  if(kind==5){
+   const auto marker=stage+L"\\_pcsx2_superblock";
+   if(!CreateDirectoryFromAppW(stage.c_str(),nullptr))return 0;
+   CardStage cleanup{stage,true};
+   CardHandle file{CreateFileFromAppW(marker.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr)};
+   if(!file.Close()||!MoveFileFromAppW(stage.c_str(),target.c_str()))return 0;
+   cleanup.committed=true;return 1;
+  }
+  constexpr LONGLONG sizes[]={8650752,17301504,34603008,69206016,131072};
+  CardHandle file{CreateFileFromAppW(stage.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr)};
+  if(file.value==INVALID_HANDLE_VALUE)return 0;
+  CardStage cleanup{stage};
+  std::array<unsigned char,65536> block;block.fill(0xff);
+  LONGLONG remaining=sizes[kind];bool ok=true;
+  while(remaining>0){
+   DWORD written=0, count=static_cast<DWORD>(std::min<LONGLONG>(remaining,block.size()));
+   if(!WriteFile(file.value,block.data(),count,&written,nullptr)||written!=count){ok=false;break;}
+   remaining-=written;
+  }
+  if(ok)ok=FlushFileBuffers(file.value)!=FALSE;
+  const bool closed=file.Close();
+  if(!ok||!closed||!MoveFileFromAppW(stage.c_str(),target.c_str()))return 0;
+  cleanup.committed=true;return 1;
+ }catch(...){return 0;}
+}
+int uaibrain_ps2_core_backup_card_v2(const wchar_t* source_name,const wchar_t* destination_name){
+ try {
+  std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
+  if(!guard.owns_lock()||!card_library_available()||!card_filename(source_name)||
+    !card_filename(destination_name)||_wcsicmp(source_name,destination_name)==0)return 0;
+  const auto root=card_root(),source=root+L"\\"+source_name,target=root+L"\\"+destination_name,stage=card_stage(target);
+  CardHandle input{CreateFileFromAppW(source.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+    OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr)};
+  if(input.value==INVALID_HANDLE_VALUE)return 0;
+  FILE_STANDARD_INFO info{};FILE_BASIC_INFO basic{};
+  if(!GetFileInformationByHandleEx(input.value,FileStandardInfo,&info,sizeof(info))||
+    !GetFileInformationByHandleEx(input.value,FileBasicInfo,&basic,sizeof(basic))||info.Directory||
+    (basic.FileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||!card_size(info.EndOfFile.QuadPart))return 0;
+  CardHandle output{CreateFileFromAppW(stage.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr)};
+  if(output.value==INVALID_HANDLE_VALUE)return 0;
+  CardStage cleanup{stage};
+  std::array<unsigned char,65536> block{};
+  auto remaining=info.EndOfFile.QuadPart;bool ok=true;
+  while(remaining>0){
+   DWORD read=0,written=0;const auto count=static_cast<DWORD>(std::min<LONGLONG>(remaining,block.size()));
+   if(!ReadFile(input.value,block.data(),count,&read,nullptr)||read!=count||
+      !WriteFile(output.value,block.data(),read,&written,nullptr)||written!=read){ok=false;break;}
+   remaining-=read;
+  }
+  if(ok)ok=FlushFileBuffers(output.value)!=FALSE;
+  const bool closed=output.Close();
+  if(!ok||!closed||!MoveFileFromAppW(stage.c_str(),target.c_str()))return 0;
+  cleanup.committed=true;return 1;
  }catch(...){return 0;}
 }
