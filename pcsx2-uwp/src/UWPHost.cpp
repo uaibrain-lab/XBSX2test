@@ -52,6 +52,7 @@
 #include <initializer_list>
 #include <array>
 #include <tuple>
+#include <cstdio>
 #include <windows.ui.xaml.media.dxinterop.h>
 #include <dxgi1_2.h>
 
@@ -1296,6 +1297,81 @@ bool UWPHost::InitializeConfig()
 						s_base_settings_interface->SetStringValue(section.c_str(),pad_keys[i],value.c_str());
 					}
 				}
+				// The frontend indices encode native PS2 target names and physical triggers.
+				for(unsigned macro=1;macro<=16;++macro){
+					const auto native=fmt::format("Macro{}",macro);
+					const auto profile=profile_prefix+native;
+					int trigger;
+					if(jadyx_settings.GetIntValue("Controls",(profile+"Trigger").c_str(),&trigger) && trigger>=0 && trigger<=24){
+						if(trigger==24)s_base_settings_interface->SetStringList(section.c_str(),native.c_str(),{});
+						else s_base_settings_interface->SetStringList(section.c_str(),native.c_str(),{prefix+(use_xinput?xinput_bindings[trigger]:sdl_bindings[trigger])});
+					}
+					const auto targets_key=native+"Binds";
+					int first=-1,second=-1;
+					const bool has_first=jadyx_settings.GetIntValue("Controls",(profile+"Target").c_str(),&first)&&first>=0&&first<=24;
+					const bool has_second=jadyx_settings.GetIntValue("Controls",(profile+"Target2").c_str(),&second)&&second>=0&&second<=24;
+					if(has_first||has_second){
+						// Retain inherited targets when only one of the two profile fields is set.
+						const auto old=s_base_settings_interface->GetStringValue(section.c_str(),targets_key.c_str(),"");
+						std::vector<std::string> targets;
+						size_t begin=0;
+						while(begin<old.size()){
+							const auto end=old.find('&',begin);
+							auto part=old.substr(begin,end==std::string::npos?std::string::npos:end-begin);
+							const auto left=part.find_first_not_of(" \t");
+							if(left!=std::string::npos)targets.push_back(part.substr(left,part.find_last_not_of(" \t")-left+1));
+							if(end==std::string::npos)break;
+							begin=end+1;
+						}
+						targets.resize(std::max<size_t>(2,targets.size()));
+						if(has_first)targets[0]=first==24?"":pad_keys[first];
+						if(has_second)targets[1]=second==24?"":pad_keys[second];
+						std::string binds;
+						std::vector<std::string> seen;
+						for(const auto& target:targets)if(!target.empty()&&std::find(seen.begin(),seen.end(),target)==seen.end()){
+							if(!binds.empty())binds+=" & ";
+							binds+=target;seen.push_back(target);
+						}
+						s_base_settings_interface->SetStringValue(section.c_str(),targets_key.c_str(),binds.c_str());
+					}
+					apply_int("Controls",(profile+"Frequency").c_str(),section.c_str(),(native+"Frequency").c_str(),0,120);
+					apply_float("Controls",(profile+"Pressure").c_str(),section.c_str(),(native+"Pressure").c_str(),0,100,0.01f);
+					apply_float("Controls",(profile+"Deadzone").c_str(),section.c_str(),(native+"Deadzone").c_str(),0,100,0.01f);
+					apply_bool("Controls",(profile+"Toggle").c_str(),section.c_str(),(native+"Toggle").c_str());
+				}
+			}
+			// Use only the frontend's fixed hotkey catalogue. The host reserves View+Menu.
+			constexpr const char* hotkeys[]={"ToggleFrameLimit","ToggleTurbo","HoldTurbo","ToggleSlowMotion","IncreaseSpeed","DecreaseSpeed","PreviousSaveStateSlot","NextSaveStateSlot","SaveStateToSlot","LoadStateFromSlot","Mute","IncreaseVolume","DecreaseVolume","ReloadPatches","SwapMemCards","LoadBackupStateFromSlot","SaveStateAndSelectNextSlot","SelectNextSlotAndSaveState","SaveStateToSlot1","LoadStateFromSlot1","SaveStateToSlot2","LoadStateFromSlot2","SaveStateToSlot3","LoadStateFromSlot3","SaveStateToSlot4","LoadStateFromSlot4","SaveStateToSlot5","LoadStateFromSlot5","SaveStateToSlot6","LoadStateFromSlot6","SaveStateToSlot7","LoadStateFromSlot7","SaveStateToSlot8","LoadStateFromSlot8","SaveStateToSlot9","LoadStateFromSlot9","SaveStateToSlot10","LoadStateFromSlot10"};
+			constexpr int chord_buttons[]={0,1,2,3,4,5,8,9,12,13,14,15};
+			for(const char* key:hotkeys){
+				int value;
+				if(!jadyx_settings.GetIntValue("Hotkeys",key,&value)||value<0||value>36)continue;
+				if(value==0){s_base_settings_interface->SetStringList("Hotkeys",key,{});continue;}
+				// Xbox embedded mode deliberately does not create keyboard-only bindings.
+				if(value<25||!source_enabled)continue;
+				const auto prefix=fmt::format("{}-0/",use_xinput?"XInput":"SDL");
+				const int button=chord_buttons[value-25];
+				const auto binding=prefix+"Back & "+prefix+(use_xinput?xinput_bindings[button]:sdl_bindings[button]);
+				s_base_settings_interface->SetStringList("Hotkeys",key,{binding});
+			}
+			apply_bool("Network","Enabled","DEV9/Eth","EthEnable");
+			apply_bool("Network","LogDHCP","DEV9/Eth","EthLogDHCP");
+			apply_bool("Network","LogDNS","DEV9/Eth","EthLogDNS");
+			for(unsigned dns=1;dns<=2;++dns){
+				const auto key=fmt::format("DNS{}",dns);
+				const auto mode=fmt::format("ModeDNS{}",dns);
+				apply_choice("Network",mode.c_str(),"DEV9/Eth",mode.c_str(),{"Manual","Auto","Internal"});
+				// Start from the inherited native address so individual octets can be overridden.
+				auto inherited=s_base_settings_interface->GetStringValue("DEV9/Eth",key.c_str(),"0.0.0.0");
+				std::array<int,4> octets{};
+				if(std::sscanf(inherited.c_str(),"%d.%d.%d.%d",&octets[0],&octets[1],&octets[2],&octets[3])!=4 ||
+				   std::any_of(octets.begin(),octets.end(),[](int n){return n<0||n>255;}))octets.fill(0);
+				bool changed=false;
+				for(unsigned i=0;i<4;++i){
+					int value;
+					if(jadyx_settings.GetIntValue("Network",fmt::format("{}Octet{}",key,i+1).c_str(),&value)&&value>=0&&value<=255){octets[i]=value;changed=true;}
+				}
+				if(changed)s_base_settings_interface->SetStringValue("DEV9/Eth",key.c_str(),fmt::format("{}.{}.{}.{}",octets[0],octets[1],octets[2],octets[3]).c_str());
 			}
 
 			const auto safe_name = [](const std::string& name) {
