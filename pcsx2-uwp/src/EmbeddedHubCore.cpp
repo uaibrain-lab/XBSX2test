@@ -85,7 +85,8 @@ int attach_panel(void* abi,uint32_t width,uint32_t height) {
 int ready(){
  if(s_bridge_faulted.load(std::memory_order_acquire))return 0;
  try {
-  return s_attached.load() && g_emu_thread && g_emu_thread->isRunning();
+  return s_attached.load(std::memory_order_acquire) && g_emu_thread &&
+         g_emu_thread->isRunning() && UWPHost::IsCPUThreadInitialized();
  } catch(...) {
   bridge_fault("UAIBRAIN_PS2_CORE_READY_EXCEPTION");
   return 0;
@@ -206,7 +207,10 @@ const UaiBrainPs2CoreApiV2* uaibrain_ps2_core_api_v2(void){
 
 int uaibrain_ps2_core_session_state_v2(void){
  try {
-  if(!ready()) return 3;
+  if(s_bridge_faulted.load(std::memory_order_acquire) ||
+     !s_attached.load(std::memory_order_acquire) || !g_emu_thread || !g_emu_thread->isRunning()) return 3;
+  // Idle is a live pre-boot session, including CPU initialization in progress.
+  // Do not report a terminal failure merely because is_ready() is still false.
   return static_cast<int>(UWPHost::GetEmbeddedBootState());
  } catch(...) {
   bridge_fault("UAIBRAIN_PS2_CORE_STATE_EXCEPTION");
