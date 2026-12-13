@@ -758,8 +758,9 @@ int catalogue_binding_kind(InputBindingInfo::Type kind){
  case InputBindingInfo::Type::HalfAxis:return 1;
  case InputBindingInfo::Type::Axis:return 2;
  case InputBindingInfo::Type::Motor:return 3;
- case InputBindingInfo::Type::Pointer:return 4;
- case InputBindingInfo::Type::Keyboard:return 5;
+ // A physical mouse or keyboard is not part of the controller-only Arara workflow.
+ case InputBindingInfo::Type::Pointer:
+ case InputBindingInfo::Type::Keyboard:return 6;
  default:return 6;
  }
 }
