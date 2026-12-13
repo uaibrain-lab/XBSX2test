@@ -146,7 +146,11 @@ foreach($symbol in @(
  'uaibrain_ps2_core_api_v2','uaibrain_ps2_core_session_state_v2','uaibrain_ps2_core_release_v2',
  'uaibrain_ps2_core_menu_submit_v2','uaibrain_ps2_core_menu_result_v2','uaibrain_ps2_core_menu_paused_v2',
  'uaibrain_ps2_core_menu_overlay_v2','uaibrain_ps2_core_menu_disc_v2','uaibrain_ps2_core_menu_exit_save_v2',
- 'uaibrain_ps2_core_create_hdd_v2','uaibrain_ps2_core_create_card_v2','uaibrain_ps2_core_backup_card_v2'
+ 'uaibrain_ps2_core_create_hdd_v2','uaibrain_ps2_core_create_card_v2','uaibrain_ps2_core_backup_card_v2',
+        'uaibrain_ps2_core_audio_options_v2',
+        'uaibrain_ps2_core_usb_subtypes_v2',
+        'uaibrain_ps2_core_usb_options_v2',
+        'uaibrain_ps2_core_usb_binding_v2'
 )){
  if($exports -notmatch ('(?m)\b'+[regex]::Escape($symbol)+'\s*$')){
   throw "HUB_PS2_REQUIRED_EXPORT_MISSING=$symbol"
