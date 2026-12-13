@@ -19,6 +19,10 @@
 #include "pcsx2/SIO/Sio.h"
 #include "pcsx2/SIO/Pad/Pad.h"
 #include "pcsx2/VMManager.h"
+#include "pcsx2/Host/AudioStream.h"
+#include "pcsx2/USB/USB.h"
+#include "pcsx2/USB/deviceproxy.h"
+#include <charconv>
 #include "pcsx2/ps2/BiosTools.h"
 #include "pcsx2/SIO/Memcard/MemoryCardFile.h"
 
@@ -1353,6 +1357,128 @@ bool UWPHost::InitializeConfig()
 				const int button=chord_buttons[value-25];
 				const auto binding=prefix+"Back & "+prefix+(use_xinput?xinput_bindings[button]:sdl_bindings[button]);
 				s_base_settings_interface->SetStringList("Hotkeys",key,{binding});
+			}
+
+			// Apply exactly the native audio/USB descriptors exposed by the Arara
+			// library catalogue. No persisted host setting is changed by this overlay.
+			const auto decode_endpoint=[](const std::string& token,std::string& value){
+				value.clear();if(token=="default")return true;
+				if(token.empty()||token.size()>4096||token.size()%2)return false;
+				const auto hex=[](char c)->int{return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;};
+				for(size_t i=0;i<token.size();i+=2){
+					const int a=hex(token[i]),b=hex(token[i+1]);if(a<0||b<0)return false;
+					const unsigned char v=static_cast<unsigned char>(a*16+b);
+					if(v<32||v==127)return false;value.push_back(static_cast<char>(v));
+				}
+				return MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,value.data(),static_cast<int>(value.size()),nullptr,0)>0;
+			};
+			const auto audio_backend=AudioStream::ParseBackendName(s_base_settings_interface->GetStringValue("SPU2/Output","Backend","Cubeb").c_str());
+			if(audio_backend){
+				const auto driver_token=jadyx_settings.GetStringValue("Audio","Driver","");
+				const auto device_token=jadyx_settings.GetStringValue("Audio","Device","");
+				if(!driver_token.empty()||!device_token.empty()){
+					auto driver=s_base_settings_interface->GetStringValue("SPU2/Output","DriverName","");
+					auto device=s_base_settings_interface->GetStringValue("SPU2/Output","DeviceName","");
+					const auto drivers=AudioStream::GetDriverNames(*audio_backend);
+					if(!driver_token.empty()){
+						std::string chosen;
+						if(decode_endpoint(driver_token,chosen)&&(chosen.empty()||std::any_of(drivers.begin(),drivers.end(),[&](const auto& d){return d.first==chosen;}))){
+							if(driver!=chosen)device.clear();
+							driver=std::move(chosen);
+						}else{driver.clear();device.clear();}
+					}
+					if(!device_token.empty()){
+						std::string chosen;
+						const auto devices=AudioStream::GetOutputDevices(*audio_backend,driver.c_str());
+						if(decode_endpoint(device_token,chosen)&&(chosen.empty()||std::any_of(devices.begin(),devices.end(),[&](const auto& d){return d.name==chosen;})))device=std::move(chosen);
+						else device.clear();
+					}
+					if(*audio_backend!=AudioBackend::Cubeb){driver.clear();device.clear();}
+					s_base_settings_interface->SetStringValue("SPU2/Output","DriverName",driver.c_str());
+					s_base_settings_interface->SetStringValue("SPU2/Output","DeviceName",device.c_str());
+				}
+			}
+			RegisterDevice::Register();
+			for(unsigned port=0;port<USB::NUM_PORTS;++port){
+				const auto section=USB::GetConfigSection(port);
+				const auto prefix=fmt::format("USBPort{}",port+1);
+				auto dev=USB::GetConfigDevice(*s_base_settings_interface,port);
+				int type=USB::DeviceTypeNameToIndex(dev)+1,requested=-1;
+				if(jadyx_settings.GetIntValue("USB",(prefix+"Type").c_str(),&requested)&&requested>=0&&requested<=18){
+					const auto next=USB::DeviceTypeIndexToName(requested-1);
+					if(dev!=next){
+						USB::SetConfigDevice(*s_base_settings_interface,port,next);
+						dev=next;USB::SetConfigSubType(*s_base_settings_interface,port,dev,0);
+					}
+					type=requested;
+				}
+				if(type<=0||type>18)continue;
+				const auto subs=USB::GetDeviceSubtypes(dev);
+				auto subtype=USB::GetConfigSubType(*s_base_settings_interface,port,dev);
+				int sub=-1;
+				if(jadyx_settings.GetIntValue("USB",(prefix+"Subtype").c_str(),&sub)&&sub>=0&&
+					(subs.empty()?sub==0:static_cast<size_t>(sub)<subs.size()))subtype=static_cast<u32>(sub);
+				if(subs.empty()?subtype!=0:subtype>=subs.size())subtype=0;
+				USB::SetConfigSubType(*s_base_settings_interface,port,dev,subtype);
+				for(const auto& setting:USB::GetDeviceSettings(dev,subtype)){
+					const std::string_view name(setting.name);
+					const auto key=USB::GetConfigSubKey(dev,name);
+					const auto row=prefix+std::string(name);
+					using T=SettingInfo::Type;
+					if(setting.type==T::StringList&&setting.get_options){
+						const auto token=jadyx_settings.GetStringValue("USB",row.c_str(),"");
+						if(token.empty())continue;
+						std::string chosen;const auto options=setting.get_options();
+						if(decode_endpoint(token,chosen)&&(chosen.empty()||std::any_of(options.begin(),options.end(),[&](const auto& option){return option.first==chosen;})))
+							s_base_settings_interface->SetStringValue(section.c_str(),key.c_str(),chosen.c_str());
+					}else if(setting.type==T::Path&&dev==USB::DeviceTypeIndexToName(DEVTYPE_MSD)){
+						const auto file=jadyx_settings.GetStringValue("USB",(prefix+"Image").c_str(),"");
+						if(file.empty())continue;
+						if(file.size()>200||file=="."||file.find("..")!=std::string::npos||file.find_first_of("/\\:<>\"|?*")!=std::string::npos||
+							std::any_of(file.begin(),file.end(),[](unsigned char c){return c<32||c==127;}))continue;
+						const auto path=Path::Combine(Path::Combine(EmuFolders::DataRoot,"usb-images"),file);
+						if(FileSystem::FileExists(path.c_str()))s_base_settings_interface->SetStringValue(section.c_str(),key.c_str(),path.c_str());
+					}else{
+						int value=-1;if(!jadyx_settings.GetIntValue("USB",row.c_str(),&value))continue;
+						if(setting.type==T::Boolean&&(value==0||value==1))
+							s_base_settings_interface->SetBoolValue(section.c_str(),key.c_str(),value==1);
+						else if((setting.type==T::Integer||setting.type==T::IntegerList)&&value>=setting.IntegerMinValue()&&value<=setting.IntegerMaxValue())
+							s_base_settings_interface->SetIntValue(section.c_str(),key.c_str(),value);
+						else if(setting.type==T::Float){
+							float converted=static_cast<float>(value);
+							if(name=="SteeringSmoothing"||name=="SteeringDeadzone"||name=="cursor_scale")converted*=0.01f;
+							else if(name=="scale_x"||name=="scale_y")converted*=0.001f;
+							if(converted>=setting.FloatMinValue()&&converted<=setting.FloatMaxValue())
+								s_base_settings_interface->SetFloatValue(section.c_str(),key.c_str(),converted);
+						}
+					}
+				}
+				const auto bindings=USB::GetDeviceBindings(dev,subtype);
+				for(size_t i=0;i<bindings.size()&&i<64;++i){
+					const auto& bi=bindings[i];
+					const auto identity=fmt::format("{}:{}:{}:",type,subtype,bi.name);
+					const auto saved=jadyx_settings.GetStringValue("USBBindings",(prefix+"Binding"+std::to_string(i)).c_str(),"");
+					if(!saved.starts_with(identity))continue;
+					int choice=-1;const auto tail=std::string_view(saved).substr(identity.size());
+					const auto parsed=std::from_chars(tail.data(),tail.data()+tail.size(),choice);
+					if(parsed.ec!=std::errc{}||parsed.ptr!=tail.data()+tail.size())continue;
+					const auto key=USB::GetConfigSubKey(dev,bi.name);
+					if(choice==24){s_base_settings_interface->SetStringValue(section.c_str(),key.c_str(),"");continue;}
+					if(!source_enabled)continue;
+					using B=InputBindingInfo::Type;
+					std::string binding;
+					const auto device_prefix=fmt::format("{}-0/",use_xinput?"XInput":"SDL");
+					if((bi.bind_type==B::Button||bi.bind_type==B::HalfAxis)&&choice>=0&&choice<24)
+						binding=device_prefix+(use_xinput?xinput_bindings[choice]:sdl_bindings[choice]);
+					else if(bi.bind_type==B::Axis&&(choice==6||choice==7))
+						binding=device_prefix+(use_xinput?xinput_bindings[choice]:sdl_bindings[choice]);
+					else if(bi.bind_type==B::Axis&&choice>=25&&choice<=28){
+						constexpr const char* axes[]={"FullLeftX","FullLeftY","FullRightX","FullRightY"};
+						binding=device_prefix+axes[choice-25];
+					}else if(bi.bind_type==B::Motor&&(choice==29||choice==30))
+						binding=device_prefix+(choice==29?"LargeMotor":"SmallMotor");
+					if(!binding.empty())s_base_settings_interface->SetStringValue(section.c_str(),key.c_str(),binding.c_str());
+				}
 			}
 			apply_bool("Network","Enabled","DEV9/Eth","EthEnable");
 			apply_bool("Network","LogDHCP","DEV9/Eth","EthLogDHCP");
