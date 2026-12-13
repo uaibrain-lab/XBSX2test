@@ -134,6 +134,35 @@ $resources=Join-Path $runtimeOutput "resources"
 if(!(Test-Path -LiteralPath $resources -PathType Container)){
  throw "HUB_PS2_RESOURCES_MISSING=$resources"
 }
+# Reject a DLL that would be rejected by the native Arara loader before boot.
+# Use the same VS installation as MSBuild, rather than relying on PATH.
+$vsRoot=Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $msbuild)))
+$dumpbin=Get-ChildItem -Path (Join-Path $vsRoot 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe') -File -ErrorAction SilentlyContinue |
+ Sort-Object FullName -Descending | Select-Object -First 1
+if(!$dumpbin){throw "HUB_PS2_DUMPBIN_NOT_FOUND"}
+$exports=(& $dumpbin.FullName /nologo /exports $dll | Out-String)
+if($LASTEXITCODE -ne 0){throw "HUB_PS2_EXPORT_INSPECTION_FAILED"}
+foreach($symbol in @(
+ 'uaibrain_ps2_core_api_v2','uaibrain_ps2_core_session_state_v2','uaibrain_ps2_core_release_v2',
+ 'uaibrain_ps2_core_menu_submit_v2','uaibrain_ps2_core_menu_result_v2','uaibrain_ps2_core_menu_paused_v2',
+ 'uaibrain_ps2_core_menu_overlay_v2','uaibrain_ps2_core_menu_disc_v2','uaibrain_ps2_core_menu_exit_save_v2'
+)){
+ if($exports -notmatch ('(?m)\b'+[regex]::Escape($symbol)+'\s*
+# Never guess where MSBuild wrote the DLL or copy a stale standalone binary.
+$runtimeMarker=Join-Path $output "embedded-runtime-dir.txt"
+[IO.File]::WriteAllText($runtimeMarker,$runtimeOutput,[Text.UTF8Encoding]::new($false))
+Write-Host "HUB_PS2_RUNTIME_MARKER=$runtimeMarker"
+Write-Host "HUB_PS2_EMBEDDED_BUILD_OK" -ForegroundColor Green
+Write-Host "HUB_PS2_EMBEDDED_DLL=$dll"
+Write-Host "HUB_PS2_EMBEDDED_IMPLIB=$lib"
+Write-Host "HUB_PS2_EMBEDDED_RUNTIME_DIR=$runtimeOutput"
+Write-Host "HUB_PS2_FORK_SOURCE_DIR=$root"
+Write-Host "ONE_APPX=yes; gameplay hardware validation pending"
+)){
+  throw "HUB_PS2_REQUIRED_EXPORT_MISSING=$symbol"
+ }
+}
+Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=9"
 # Publish the exact, validated DLL directory for the single APPX orchestrator.
 # Never guess where MSBuild wrote the DLL or copy a stale standalone binary.
 $runtimeMarker=Join-Path $output "embedded-runtime-dir.txt"
