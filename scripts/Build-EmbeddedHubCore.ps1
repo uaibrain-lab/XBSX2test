@@ -146,13 +146,13 @@ foreach($symbol in @(
  'uaibrain_ps2_core_api_v2','uaibrain_ps2_core_session_state_v2','uaibrain_ps2_core_release_v2',
  'uaibrain_ps2_core_menu_submit_v2','uaibrain_ps2_core_menu_result_v2','uaibrain_ps2_core_menu_paused_v2',
  'uaibrain_ps2_core_menu_overlay_v2','uaibrain_ps2_core_menu_disc_v2','uaibrain_ps2_core_menu_exit_save_v2',
- 'uaibrain_ps2_core_create_hdd_v2'
+ 'uaibrain_ps2_core_create_hdd_v2','uaibrain_ps2_core_create_card_v2','uaibrain_ps2_core_backup_card_v2'
 )){
  if($exports -notmatch ('(?m)\b'+[regex]::Escape($symbol)+'\s*$')){
   throw "HUB_PS2_REQUIRED_EXPORT_MISSING=$symbol"
  }
 }
-Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=10"
+Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=12"
 # Publish the exact, validated DLL directory for the single APPX orchestrator.
 # Never guess where MSBuild wrote the DLL or copy a stale standalone binary.
 $runtimeMarker=Join-Path $output "embedded-runtime-dir.txt"
