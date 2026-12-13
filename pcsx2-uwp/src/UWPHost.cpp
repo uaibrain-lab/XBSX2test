@@ -124,6 +124,11 @@ struct MessageDialogRequest
 // Keep the instance alive while concurrent host callbacks finish.
 static std::atomic<std::shared_ptr<EmuThread>> s_emu_thread;
 static std::atomic_bool s_cpu_thread_initialized = false;
+
+bool UWPHost::IsCPUThreadInitialized()
+{
+	return s_cpu_thread_initialized.load(std::memory_order_acquire);
+}
 static std::atomic_bool s_exit_requested = false;
 
 class GameListProgressCallback final : public BaseProgressCallback
