@@ -12,6 +12,10 @@
 #include "common/FileSystem.h"
 #include "common/Path.h"
 #include <cctype>
+#include <atomic>
+#include <windows.h>
+#include <fileapifromapp.h>
+#include <winrt/base.h>
 #include <string>
 #include <vector>
 
@@ -61,18 +65,55 @@ inline bool CopyOriginalFiles(const std::string& source, const std::string& dest
         return true;
     FileSystem::FindResultsArray files;
     if (!FileSystem::FindFiles(source.c_str(), "*",
-          FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_RECURSIVE |
-          FILESYSTEM_FIND_RELATIVE_PATHS, &files))
-        return false;
+          FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_HIDDEN_FILES |
+          FILESYSTEM_FIND_RECURSIVE | FILESYSTEM_FIND_RELATIVE_PATHS, &files)) {
+        // FindFiles returns false for empty folders too. Check the actual broker error.
+        const auto pattern=winrt::to_hstring(Path::Combine(source,"*"));
+        WIN32_FIND_DATAW data{};
+        HANDLE found=FindFirstFileExFromAppW(pattern.c_str(),FindExInfoStandard,&data,FindExSearchNameMatch,nullptr,0);
+        if(found==INVALID_HANDLE_VALUE)return GetLastError()==ERROR_FILE_NOT_FOUND;
+        bool empty=true;
+        do {
+            if(wcscmp(data.cFileName,L".")!=0 && wcscmp(data.cFileName,L"..")!=0){empty=false;break;}
+        } while(FindNextFileW(found,&data));
+        const DWORD error=GetLastError();
+        FindClose(found);
+        return empty && error==ERROR_NO_MORE_FILES;
+    }
     for (const FILESYSTEM_FIND_DATA& file : files) {
         const std::string original=Path::Combine(source,file.FileName);
         const std::string copy=Path::Combine(destination,file.FileName);
-        if (FileSystem::FileExists(copy.c_str()))
-            continue; // Do not overwrite an existing memory card/state/BIOS.
+        if (file.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY) {
+            if(!FileSystem::CreateDirectoryPath(copy.c_str(),true))return false;
+            continue;
+        }
+        const auto original_size=FileSystem::GetPathFileSize(original.c_str());
+        if(original_size<0)return false;
+        if (FileSystem::FileExists(copy.c_str())) {
+            // A previous interrupted copy must not silently become the selected save.
+            // A different size can also mean an independently updated save: preserve both.
+            if(FileSystem::GetPathFileSize(copy.c_str())!=original_size){
+                Console.ErrorFmt("UaiBrain Hub: conflicting external save {}; both originals preserved.", copy);
+                return false;
+            }
+            continue;
+        }
         const std::string dir(Path::GetDirectory(copy));
-        if (!FileSystem::CreateDirectoryPath(dir.c_str(),true) ||
-            !FileSystem::CopyFilePath(original.c_str(),copy.c_str(),false)) {
-            Console.ErrorFmt("UaiBrain Hub: save migration failed for {}; original untouched.", original);
+        if(!FileSystem::CreateDirectoryPath(dir.c_str(),true))return false;
+        // Copy to an exclusive staging name on the destination volume, then publish
+        // using the non-replacing broker move. No original or existing target is deleted.
+        static std::atomic<unsigned> sequence{0};
+        const std::string temporary=copy+".uaibrain-migrate-"+std::to_string(GetCurrentProcessId())+
+            "-"+std::to_string(GetTickCount64())+"-"+std::to_string(sequence.fetch_add(1));
+        const auto from=winrt::to_hstring(original), staging=winrt::to_hstring(temporary), to=winrt::to_hstring(copy);
+        if(!CopyFileFromAppW(from.c_str(),staging.c_str(),TRUE)){
+            Console.ErrorFmt("UaiBrain Hub: staging copy failed for {}; original untouched.",original);
+            return false;
+        }
+        if(FileSystem::GetPathFileSize(temporary.c_str())!=original_size ||
+           !MoveFileFromAppW(staging.c_str(),to.c_str())){
+            DeleteFileFromAppW(staging.c_str());
+            Console.ErrorFmt("UaiBrain Hub: save migration failed for {}; original untouched.",original);
             return false;
         }
     }
