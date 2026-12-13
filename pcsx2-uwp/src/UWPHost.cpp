@@ -1423,7 +1423,14 @@ bool UWPHost::InitializeConfig()
 					original[slot]=s_base_settings_interface->GetStringValue("MemoryCards",filename_key.c_str(),FileMcd_GetDefaultName(slot).c_str());
 					selected[slot]=original[slot];
 					const auto choice=jadyx_settings.GetStringValue("Saves",fmt::format("Card{}File",slot+1).c_str(),"");
-					if(safe_name(choice) && FileMcd_IsMemoryCardFormatted(Path::Combine(folder,choice)))selected[slot]=choice;
+					if(safe_name(choice) && choice.size()>4 && _stricmp(choice.c_str()+choice.size()-4,".ps2")==0){
+						const auto card=Path::Combine(folder,choice);
+						const auto bytes=FileSystem::GetPathFileSize(card.c_str());
+						constexpr s64 sizes[]={131072,8388608,16777216,33554432,67108864,8650752,17301504,34603008,69206016};
+						if(std::find(std::begin(sizes),std::end(sizes),bytes)!=std::end(sizes) ||
+						   (FileSystem::DirectoryExists(card.c_str())&&FileSystem::FileExists(Path::Combine(card,"_pcsx2_superblock").c_str())))
+							selected[slot]=choice;
+					}
 				}
 				bool duplicate=false;
 				for(unsigned i=0;i<8;++i)for(unsigned j=i+1;j<8;++j)
