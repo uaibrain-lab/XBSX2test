@@ -269,11 +269,13 @@ bool EmuThread::start()
 	return false;
 }
 
-void EmuThread::stop()
+bool EmuThread::stop()
 {
 	const std::shared_ptr<EmuThread> thread = UWPHost::GetEmuThread();
 	if (!thread)
-		return;
+		return true;
+	const bool embedded = s_hub_embedded.load(std::memory_order_acquire);
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
 	pxAssertRel(!thread->isOnEmuThread(), "Cannot join the emu thread from itself");
 	if (thread->isRunning())
 		thread->requestExit();
@@ -281,14 +283,29 @@ void EmuThread::stop()
 		thread->m_cpu_events.Close();
 	while (thread->isRunning())
 	{
+		if (embedded && std::chrono::steady_clock::now() >= deadline)
+		{
+			Console.Error("Embedded PS2: CPU teardown timed out; resources remain owned.");
+			return false;
+		}
 		UWPHost::ProcessPendingEvents();
-		if (thread->isRunning())
+		if (!thread->isRunning())
+			break;
+		if (embedded)
+		{
+			// Do not enter the timer-dependent blocking dispatcher wait in the Hub.
+			if (s_dispatcher)
+				s_dispatcher.ProcessEvents(CoreUI::CoreProcessEventsOption::ProcessAllIfPresent);
+			Threading::Sleep(UWPHost::UI_THREAD_POLLING_INTERVAL);
+		}
+		else
 			UWPHost::ProcessUIEvents();
 	}
 	if (thread->m_thread.Joinable())
 		thread->m_thread.Join();
 	g_emu_thread = nullptr;
 	s_emu_thread.store(nullptr, std::memory_order_release);
+	return true;
 }
 
 void EmuThread::stopInThread()
@@ -2035,9 +2052,10 @@ bool UWPHost::ProcessPendingEvents()
 	return true;
 }
 
-void UWPHost::Shutdown()
+bool UWPHost::Shutdown()
 {
-	EmuThread::stop();
+	if (!EmuThread::stop())
+		return false;
 	CancelGameListRefresh();
 	s_shutdown_request.reset();
 	// Ensure config is written. Prevents destruction order issues.
@@ -2081,4 +2099,5 @@ void UWPHost::Shutdown()
 	s_window_info = {};
 	s_dispatcher = nullptr;
 	s_window = nullptr;
+	return true;
 }
