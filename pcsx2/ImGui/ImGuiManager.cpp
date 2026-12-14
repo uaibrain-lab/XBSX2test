@@ -1117,16 +1117,17 @@ static void DrawEmbeddedMenu()
 	if (screen.x <= 0 || screen.y <= 0)
 		return;
 	const float scale = std::min(screen.x / 1280.0f, screen.y / 720.0f);
-	const float x = (screen.x-1280*scale)*0.5f+48*scale;
+	// Right-side guide: leave the paused game visible on the left.
+	const float x = (screen.x-1280*scale)*0.5f+(1280.0f-48.0f-700.0f)*scale;
 	const float y = (screen.y - 580.0f * scale) * 0.5f;
 	auto* draw = ImGui::GetForegroundDrawList();
-	draw->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(0, 0, 0, 45));
+	draw->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(0, 0, 0, 65));
 	draw->AddRectFilled(ImVec2(x+4*scale,y+8*scale), ImVec2(x+704*scale,y+588*scale), IM_COL32(0,0,0,100), 20*scale);
-	draw->AddRectFilled(ImVec2(x, y), ImVec2(x + 700 * scale, y + 580 * scale), IM_COL32(19, 21, 24, 250), 20 * scale);
+	draw->AddRectFilled(ImVec2(x, y), ImVec2(x + 700 * scale, y + 580 * scale), IM_COL32(17, 21, 29, 253), 20 * scale);
 	draw->AddRect(ImVec2(x,y),ImVec2(x+700*scale,y+580*scale),IM_COL32(63,70,82,255),20*scale);
 	const auto row = [&](float dy,bool focused){
 		draw->AddRectFilled(ImVec2(x+20*scale,y+dy*scale),ImVec2(x+680*scale,y+(dy+48)*scale),
-			focused?IM_COL32(48,58,70,255):IM_COL32(29,32,38,255),10*scale);
+			focused?IM_COL32(36,75,78,255):IM_COL32(26,32,42,255),10*scale);
 		if(focused){
 			draw->AddRect(ImVec2(x+20*scale,y+dy*scale),ImVec2(x+680*scale,y+(dy+48)*scale),IM_COL32(139,216,232,220),10*scale);
 			draw->AddRectFilled(ImVec2(x+24*scale,y+(dy+11)*scale),ImVec2(x+28*scale,y+(dy+37)*scale),IM_COL32(139,216,232,255),2*scale);
@@ -1136,7 +1137,12 @@ static void DrawEmbeddedMenu()
 		draw->AddText(s_standard_font, size * scale, ImVec2(x + dx * scale, y + dy * scale), color, label);
 	};
 	text(28, 18, "ARARA", 28);
-	text(28, 55, quick||(!detail&&category==2)?tr("Settings", "Configurações", "Configuración"):tr("Pause menu", "Menu de pausa", "Menú de pausa"), 20, IM_COL32(173,184,198,255));
+	std::string game_title;
+	{ std::lock_guard lock(s_embedded_menu_values_mutex); if (!s_embedded_game_details.empty()) game_title=s_embedded_game_details.front(); }
+	const char* heading=quick||(!detail&&category==2)?tr("Settings", "Configurações", "Configuración"):category==0&&!detail&&!game_title.empty()?game_title.c_str():tr("Pause menu", "Menu de pausa", "Menú de pausa");
+	draw->PushClipRect(ImVec2(x+28*scale,y+54*scale),ImVec2(x+672*scale,y+85*scale),true);
+	text(28, 55, heading, 20, IM_COL32(173,184,198,255));
+	draw->PopClipRect();
 	text(500, 26, "PlayStation 2", 19, IM_COL32(139,216,232,255));
 	if (quick)
 	{
@@ -1261,14 +1267,12 @@ static void DrawEmbeddedMenu()
 				text(650,row_y+12,">",20,id==selected?IM_COL32(139,216,232,255):IM_COL32(173,184,198,255));
 			if (category == 1 && (id == 1 || id == 2 || id == 10))
 			{
-				const auto value = fmt::format("Slot {}", slot);
+				const auto value = fmt::format("{} {}", tr("Slot", "Espaço", "Ranura"), slot);
 				text(500, row_y + 8, value.c_str(), 19);
 			}
 		}
 	}
 	text(28, 478, notices[notice], 17, IM_COL32(220, 225, 235, 255));
-	if(quick&&((snapshot>>17)&3u)==1)
-		text(28, 505,tr("Y Save graphics for this game","Y Salvar gráficos para este jogo","Y Guardar gráficos para este juego"),16,IM_COL32(139,216,232,255));
 	draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
 	text(28, 537, quick?tr("LB/RB Tabs    Left/Right Adjust    B Back","LB/RB Abas    Esquerda/Direita Ajustar    B Voltar","LB/RB Pestañas    Izq./Der. Ajustar    B Volver"):
 		tr("A Select    B Back    D-pad Navigate","A Selecionar    B Voltar    Direcional Navegar","A Seleccionar    B Volver    Cruceta Navegar"),17,IM_COL32(173,184,198,255));
