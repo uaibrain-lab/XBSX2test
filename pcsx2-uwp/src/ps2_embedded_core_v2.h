@@ -107,6 +107,11 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_usb_subtypes_v2(int type, int inde
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_audio_options_v2(int backend, int kind, const char* driver_token, int index, char* token, uint32_t token_capacity, wchar_t* label, uint32_t label_capacity);
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_usb_options_v2(int type, int subtype, const char* setting_name, int index, char* token, uint32_t token_capacity, wchar_t* label, uint32_t label_capacity);
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_usb_binding_v2(int type, int subtype, int index, char* identity, uint32_t identity_capacity, wchar_t* label, uint32_t label_capacity);
+// Local, read-only samples. Callback must not re-enter the engine; context lives until successful release.
+typedef void (*UaiBrainPs2AchievementMemorySink)(void*,uint64_t,const uint32_t*,uint32_t);
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_bind_achievement_memory_v1(
+ const char* hash,uint32_t crc,const uint32_t* addresses,const uint32_t* widths,
+ uint32_t count,UaiBrainPs2AchievementMemorySink sink,void* context);
 #ifdef __cplusplus
 }
 #endif
