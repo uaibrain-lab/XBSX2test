@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Achievements.h"
+#include "AraraAchievementMemory.h"
 #include "BuildVersion.h"
 #include "CDVD/CDVD.h"
 #include "CDVD/IsoReader.h"
@@ -1808,6 +1809,7 @@ void VMManager::Reset()
 	vu1Thread.Reset();
 	MTGS::WaitGS();
 
+	AraraAchievementMemory::Invalidate();
 	const bool elf_was_changed = (s_current_crc != 0);
 	ClearELFInfo();
 	if (elf_was_changed)
@@ -1923,9 +1925,14 @@ bool VMManager::DoLoadState(const char* filename, Error* error)
 	}
 
 	Host::OnSaveStateLoading(filename);
-
+	// A loaded state is a discontinuity, not a new unlock event.
+	AraraAchievementMemory::Suspend(true);
+	struct LocalSampleResume { ~LocalSampleResume(){AraraAchievementMemory::Suspend(false);} } sample_resume;
 	if (!SaveState_UnzipFromDisk(filename, error))
+	{
+		AraraAchievementMemory::Invalidate();
 		return false;
+	}
 
 	Host::OnSaveStateLoaded(filename, true);
 	if (g_InputRecording.isActive())
