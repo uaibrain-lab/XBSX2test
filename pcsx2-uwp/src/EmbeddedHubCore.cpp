@@ -9,6 +9,7 @@
 #include "UWPHost.h"
 #include "HubSharedHome.h"
 #include "pcsx2/VMManager.h"
+#include "pcsx2/AraraAchievementMemory.h"
 #include "pcsx2/Host/AudioStream.h"
 #include "pcsx2/USB/USB.h"
 #include "pcsx2/USB/deviceproxy.h"
@@ -407,7 +408,7 @@ int uaibrain_ps2_core_release_v2(void){
   if(!window || !window.Dispatcher().HasThreadAccess()) return 0;
   std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
   if(!guard.owns_lock()) return 0;
-  if(!s_window_bound) return 1;
+  if(!s_window_bound) { AraraAchievementMemory::Clear(); return 1; }
   // Do not destroy a VM while boot is pending or while saves are in progress.
   if(g_emu_thread && g_emu_thread->isRunning() &&
      (VMManager::GetState()!=VMState::Shutdown ||
@@ -417,6 +418,7 @@ int uaibrain_ps2_core_release_v2(void){
    return 0; // Never grant another engine ownership of live resources.
   }
   // CPUThreadShutdown joins save writers and GS before reporting completion.
+  AraraAchievementMemory::Clear();
   ImGuiManager::SetEmbeddedMenuSnapshot(0);
   s_menu_result.store(UAIBRAIN_PS2_MENU_IDLE,std::memory_order_release);
   s_window_bound=false;
@@ -823,4 +825,16 @@ int uaibrain_ps2_core_usb_binding_v2(int type,int subtype,int index,char* identi
   if(!write_catalogue_token(key,identity,capacity)||!write_catalogue_label(binding.display_name?binding.display_name:binding.name,label,lc))return -1;
   return catalogue_binding_kind(binding.bind_type);
  }catch(...){return -1;}
+}
+
+int uaibrain_ps2_core_bind_achievement_memory_v1(const char* hash,uint32_t crc,
+ const uint32_t* addresses,const uint32_t* widths,uint32_t count,
+ UaiBrainPs2AchievementMemorySink sink,void* context){
+ try{
+  std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
+  if(!guard.owns_lock()||s_boot_queued.load()||VMManager::GetState()!=VMState::Shutdown||
+     UWPHost::GetEmbeddedBootState()==UWPHost::EmbeddedBootState::Starting||
+     s_bridge_faulted.load())return 0;
+  return AraraAchievementMemory::Bind(hash,crc,addresses,widths,count,sink,context)?1:0;
+ }catch(...){return 0;}
 }
