@@ -310,7 +310,7 @@ int adjust_quick(int argument){
  const int id=argument/2, direction=(argument&1)?1:-1;
  const auto it=std::find_if(std::begin(quick_settings),std::end(quick_settings),[id](const auto& s){return s.id==id;});
  if(it==std::end(quick_settings))return UAIBRAIN_PS2_MENU_FAILED;
- if(Achievements::IsHardcoreModeActive() && id>=4 && id<=11)return UAIBRAIN_PS2_MENU_HARDCORE;
+
  const auto& s=*it;
  const int old=read_quick(id);
  int next=std::clamp(old+direction*s.step,s.lo,s.hi);
@@ -339,7 +339,7 @@ int adjust_quick(int argument){
  }
  VMManager::ApplySettings();
  if(read_quick(id)==next)return UAIBRAIN_PS2_MENU_SUCCEEDED;
- // Per-game settings, game fixes and hardcore restrictions retain precedence.
+ // Per-game settings and game fixes retain precedence.
  // Restore the base value rather than leaving a hidden override for a later boot.
  {
   auto lock=Host::GetSettingsLock();
@@ -458,7 +458,7 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
     }
     case UAIBRAIN_PS2_MENU_LOAD_SLOT:
     case UAIBRAIN_PS2_MENU_LOAD_BACKUP:{
-     if(Achievements::IsHardcoreModeActive())return UAIBRAIN_PS2_MENU_HARDCORE;
+
      VMManager::WaitForSaveStateFlush();
      Error error;
      return VMManager::LoadStateFromSlot(slot,command==UAIBRAIN_PS2_MENU_LOAD_BACKUP,&error)
@@ -467,7 +467,7 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
     case UAIBRAIN_PS2_MENU_RESET:
      return VMManager::RequestReset()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     case UAIBRAIN_PS2_MENU_TOGGLE_LIMITER:
-     if(Achievements::IsHardcoreModeActive())return UAIBRAIN_PS2_MENU_HARDCORE;
+
      VMManager::SetLimiterMode(VMManager::GetLimiterMode()==LimiterModeType::Unlimited
        ?LimiterModeType::Nominal:LimiterModeType::Unlimited);
      return UAIBRAIN_PS2_MENU_SUCCEEDED;
