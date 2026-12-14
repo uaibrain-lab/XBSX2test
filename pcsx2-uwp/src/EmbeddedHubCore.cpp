@@ -242,6 +242,8 @@ constexpr QuickSetting quick_settings[] = {
  {27,"EmuCore/GS","IntegerScaling",QuickKind::toggle,0,1,1},
  {28,"EmuCore/GS","pcrtc_antiblur",QuickKind::toggle,0,1,1},
  {29,"EmuCore/GS","SkipDuplicateFrames",QuickKind::toggle,0,1,1},
+ {30,"EmuCore/GS","CASMode",QuickKind::integer,0,2,1},
+ {31,"EmuCore/GS","CASSharpness",QuickKind::integer,0,100,5},
  {33,"EmuCore/GS","OsdShowFPS",QuickKind::toggle,0,1,1},
  {34,"EmuCore/GS","OsdShowSpeed",QuickKind::toggle,0,1,1},
  {35,"EmuCore/GS","OsdShowVPS",QuickKind::toggle,0,1,1},
@@ -280,6 +282,8 @@ int read_quick(int id){
   case 27: return static_cast<int>(EmuConfig.GS.IntegerScaling);
   case 28: return static_cast<int>(EmuConfig.GS.PCRTCAntiBlur);
   case 29: return static_cast<int>(EmuConfig.GS.SkipDuplicateFrames);
+  case 30: return static_cast<int>(EmuConfig.GS.CASMode);
+  case 31: return static_cast<int>(EmuConfig.GS.CAS_Sharpness);
   case 33: return static_cast<int>(EmuConfig.GS.OsdShowFPS);
   case 34: return static_cast<int>(EmuConfig.GS.OsdShowSpeed);
   case 35: return static_cast<int>(EmuConfig.GS.OsdShowVPS);

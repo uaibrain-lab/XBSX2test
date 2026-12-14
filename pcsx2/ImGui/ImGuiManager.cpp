@@ -1139,7 +1139,7 @@ static void DrawEmbeddedMenu()
 	if (quick)
 	{
 		const unsigned bank = (snapshot >> 17) & 3u;
-		const unsigned count = bank == 1 ? 14u : 12u;
+		const unsigned count = bank == 1 ? 16u : 12u;
 		const auto label = [&](unsigned id) -> const char* {
 			switch(id) {
 			case 1: return tr("Volume", "Volume", "Volumen");
@@ -1166,6 +1166,8 @@ static void DrawEmbeddedMenu()
 		case 27: return tr("Integer scaling", "Escala inteira", "Escala entera");
 		case 28: return tr("Anti-blur", "Reduzir borrão", "Reducir desenfoque");
 		case 29: return tr("Skip duplicate frames", "Pular quadros duplicados", "Omitir cuadros duplicados");
+		case 30: return tr("CAS sharpening", "Nitidez CAS", "Nitidez CAS");
+		case 31: return tr("CAS strength", "Intensidade CAS", "Intensidad CAS");
 		case 33: return tr("FPS", "FPS", "FPS");
 		case 34: return tr("Speed", "Velocidade", "Velocidad");
 		case 35: return tr("VPS", "VPS", "VPS");
@@ -1188,11 +1190,13 @@ static void DrawEmbeddedMenu()
 		case 17: return fmt::format("{}x", value);
 		case 18: { const char* v[]={"Stretch","Auto","4:3","16:9","10:7"}; return value>=0 && value<5 ? v[value] : "?"; }
 		case 20: { const char* v[]={"Nearest","Forced","PS2","Forced / sprites"}; return value>=0 && value<4 ? v[value] : "?"; }
-		case 21: { const char* v[]={"Off","Smooth","Sharp"}; return value>=0 && value<3 ? v[value] : "?"; }
+		case 21: { const char* v[]={tr("Off","Desativado","Desactivado"),tr("Smooth","Suave","Suave"),tr("Sharp","Nítido","Nítido")}; return value>=0 && value<3 ? v[value] : "?"; }
 		case 22: { const char* v[]={"Auto","Off","Weave TFF","Weave BFF","Bob TFF","Bob BFF","Blend TFF","Blend BFF","Adaptive TFF","Adaptive BFF"}; return value>=0 && value<10 ? v[value] : "?"; }
 		case 23: return value ? fmt::format("{}x",value) : tr("Off","Desativado","Desactivado");
 		case 24: { const char* v[]={"Minimum","Basic","Medium","High","Full","Maximum"}; return value>=0 && value<6 ? v[value] : "?"; }
-		case 25: { const char* v[]={"Off","Partial","Full"}; return value>=0 && value<3 ? v[value] : "?"; }
+		case 25: { const char* v[]={tr("Off","Desativado","Desactivado"),tr("Partial","Parcial","Parcial"),tr("Full","Completo","Completo")}; return value>=0 && value<3 ? v[value] : "?"; }
+		case 30: { const char* v[]={tr("Off","Desativado","Desactivado"),tr("Sharpen","Nitidez","Nitidez"),tr("Sharpen + resize","Nitidez + escala","Nitidez + escala")}; return value>=0 && value<3 ? v[value] : "?"; }
+		case 31: return fmt::format("{}%",value);
 			default: return {};
 			}
 		};
