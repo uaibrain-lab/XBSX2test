@@ -611,7 +611,8 @@ void FileMcd_EmuOpen()
 
 
 	Mcd::impl.Open();
-	Mcd::implFolder.SetFiltering(true);
+	Mcd::implFolder.SetFiltering(!Host::GetBaseBoolSettingValue("Jadyx", "Embedded", false) ||
+		Host::GetBaseBoolSettingValue("Jadyx", "FolderCardFilter", true));
 	Mcd::implFolder.Open();
 }
 
