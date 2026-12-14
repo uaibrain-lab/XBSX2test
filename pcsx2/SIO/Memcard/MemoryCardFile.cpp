@@ -12,6 +12,7 @@
 #include "common/Error.h"
 #include "common/FileSystem.h"
 #include "common/Path.h"
+#include "common/SettingsInterface.h"
 #include "common/StringUtil.h"
 
 #include <array>
@@ -654,48 +655,60 @@ static bool FileMcd_IsAutoEjecting()
 	return false; // No auto-eject active
 }
 
-void FileMcd_Swap()
+bool FileMcd_Swap()
 {
-	if (MemcardBusy::IsBusy())
+	if (MemcardBusy::IsBusy() || FileMcd_IsAutoEjecting())
+		return false;
+
+	const auto first = EmuConfig.Mcd[0];
+	const auto second = EmuConfig.Mcd[1];
+	if (!first.Enabled || !second.Enabled || first.Filename.empty() || second.Filename.empty() ||
+		first.Filename == second.Filename || !FileMcd_IsPresent(0, 0) || !FileMcd_IsPresent(1, 0))
+		return false;
+
+	std::string previous_first, previous_second;
+	bool had_first = false, had_second = false;
 	{
-		Host::AddIconOSDMessage("MemoryCardSwap_Busy", ICON_PF_MEMORY_CARD, TRANSLATE_SV("MemoryCardSwap_Busy", "Memory cards are busy. Can't swap right now."));
-		return;
+		auto lock = Host::GetSettingsLock();
+		auto* base = Host::Internal::GetBaseSettingsLayer();
+		if (!base)
+			return false;
+		had_first = base->GetStringValue("MemoryCards", "Slot1_Filename", &previous_first);
+		had_second = base->GetStringValue("MemoryCards", "Slot2_Filename", &previous_second);
+		base->SetStringValue("MemoryCards", "Slot1_Filename", second.Filename.c_str());
+		base->SetStringValue("MemoryCards", "Slot2_Filename", first.Filename.c_str());
 	}
 
-	// Check if auto-eject is active
-	if (FileMcd_IsAutoEjecting())
-	{
-		Host::AddIconOSDMessage("MemoryCardSwap_AutoEject", ICON_PF_MEMORY_CARD, TRANSLATE_SV("MemoryCardSwap_AutoEject", "Memory cards are being auto-ejected. Can't swap right now."));
-		return;
-	}
-
-	const std::string card1Filename = Host::GetStringSettingValue("MemoryCards", "Slot1_Filename");
-	const std::string card2Filename = Host::GetStringSettingValue("MemoryCards", "Slot2_Filename");
-
-	// Copy each McdOptions to local memory
-	Pcsx2Config::McdOptions firstSlot = EmuConfig.Mcd[0];
-	Pcsx2Config::McdOptions secondSlot = EmuConfig.Mcd[1];
-
-	if (!firstSlot.Enabled || !secondSlot.Enabled || card1Filename.empty() || card2Filename.empty())
-	{
-		Host::AddIconOSDMessage("MemoryCardSwap_EmptySlot", ICON_PF_MEMORY_CARD, TRANSLATE_SV("MemoryCard_EmptySlot", "Both slots must have a card selected to swap."));
-		return;
-	}
-
-	// Swap them
-	Host::SetBaseStringSettingValue("MemoryCards", "Slot1_Filename", card2Filename.c_str());
-	Host::SetBaseStringSettingValue("MemoryCards", "Slot2_Filename", card1Filename.c_str());
-	Host::CommitBaseSettingChanges();
+	// The VM applies the effective configuration and reopens the changed cards.
+	// Never directly overwrite EmuConfig or reopen a second time: per-game
+	// overrides and actual file-open failures must be respected.
 	VMManager::ApplySettings();
-	EmuConfig.Mcd[0] = secondSlot;
-	EmuConfig.Mcd[1] = firstSlot;
-
-	// Reopen them
-	FileMcd_EmuClose();
-	FileMcd_SetType();
-	FileMcd_EmuOpen();
+	if (EmuConfig.Mcd[0].Filename != second.Filename || EmuConfig.Mcd[1].Filename != first.Filename ||
+		!FileMcd_IsPresent(0, 0) || !FileMcd_IsPresent(1, 0))
+	{
+		{
+			auto lock = Host::GetSettingsLock();
+			auto* base = Host::Internal::GetBaseSettingsLayer();
+			if (!base)
+				return false;
+			if (had_first)
+				base->SetStringValue("MemoryCards", "Slot1_Filename", previous_first.c_str());
+			else
+				base->DeleteValue("MemoryCards", "Slot1_Filename");
+			if (had_second)
+				base->SetStringValue("MemoryCards", "Slot2_Filename", previous_second.c_str());
+			else
+				base->DeleteValue("MemoryCards", "Slot2_Filename");
+		}
+		VMManager::ApplySettings();
+		return false;
+	}
+	Host::CommitBaseSettingChanges();
 	AutoEject::SetAll();
-	Host::AddIconOSDMessage("MemoryCardSwap", ICON_PF_MEMORY_CARD, fmt::format(TRANSLATE_FS("MemoryCardSwap", "Memory Cards have been swapped.\nSlot 1: {}\nSlot 2: {}"), EmuConfig.Mcd[0].Filename, EmuConfig.Mcd[1].Filename), Host::OSD_INFO_DURATION);
+	Host::AddIconOSDMessage("MemoryCardSwap", ICON_PF_MEMORY_CARD,
+		fmt::format(TRANSLATE_FS("MemoryCardSwap", "Memory Cards have been swapped.\nSlot 1: {}\nSlot 2: {}"),
+			EmuConfig.Mcd[0].Filename, EmuConfig.Mcd[1].Filename), Host::OSD_INFO_DURATION);
+	return true;
 }
 
 s32 FileMcd_IsPresent(uint port, uint slot)
