@@ -487,8 +487,7 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
      if(MemcardBusy::IsBusy() || !EmuConfig.Mcd[0].Enabled || !EmuConfig.Mcd[1].Enabled)return UAIBRAIN_PS2_MENU_FAILED;
      const auto first=EmuConfig.Mcd[0].Filename, second=EmuConfig.Mcd[1].Filename;
      if(first.empty() || second.empty() || _stricmp(first.c_str(),second.c_str())==0)return UAIBRAIN_PS2_MENU_FAILED;
-     FileMcd_Swap();
-     return EmuConfig.Mcd[0].Filename==second && EmuConfig.Mcd[1].Filename==first
+     return FileMcd_Swap() && EmuConfig.Mcd[0].Filename==second && EmuConfig.Mcd[1].Filename==first
        ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     }
     case UAIBRAIN_PS2_MENU_EJECT_DISC:
