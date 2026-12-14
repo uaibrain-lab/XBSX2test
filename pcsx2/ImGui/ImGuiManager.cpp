@@ -1274,7 +1274,7 @@ static void DrawEmbeddedMenu()
 	}
 	text(28, 478, notices[notice], 17, IM_COL32(220, 225, 235, 255));
 	draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
-	text(28, 537, quick?tr("LB/RB Tabs    Left/Right Adjust    B Back","LB/RB Abas    Esquerda/Direita Ajustar    B Voltar","LB/RB Pestañas    Izq./Der. Ajustar    B Volver"):
+	text(28, 537, quick?(((snapshot>>17)&3u)==1u?tr("LB/RB Tabs   Y Save for game   B Back","LB/RB Abas   Y Salvar neste jogo   B Voltar","LB/RB Pestañas   Y Guardar para juego   B Volver"):tr("LB/RB Tabs    Left/Right Adjust    B Back","LB/RB Abas    Esquerda/Direita Ajustar    B Voltar","LB/RB Pestañas    Izq./Der. Ajustar    B Volver")):
 		tr("A Select    B Back    D-pad Navigate","A Selecionar    B Voltar    Direcional Navegar","A Seleccionar    B Volver    Cruceta Navegar"),17,IM_COL32(173,184,198,255));
 }
 #endif
