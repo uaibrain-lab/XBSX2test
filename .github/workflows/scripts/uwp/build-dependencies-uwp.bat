@@ -92,6 +92,8 @@ set LIBJPEGTURBO=3.2.0
 set LIBPNG=1658
 set LIBPNGLONG=1.6.58
 set SDL=uwp-3.4.12
+rem Pin the maintained 3.4.12 branch's reviewed source revision, not its mutable zip.
+set SDL_COMMIT=329eadb4cdbb6207d619b1e4e300afa269d131cf
 set LZ4=1.10.0
 set WEBP=1.6.0
 set ZLIB=1.3.2
@@ -113,7 +115,19 @@ call :downloadfile "lpng%LIBPNG%.zip" https://download.sourceforge.net/libpng/lp
 call :downloadfile "lpng%LIBPNG%-apng.patch.gz" https://download.sourceforge.net/libpng-apng/libpng-%LIBPNGLONG%-apng.patch.gz eee7dea22ed502868017971c86c63c4ed1e6085de0baebfdcc3d3322f00f3eb0 || goto error
 call :downloadfile "libjpeg-turbo-%LIBJPEGTURBO%.tar.gz" "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/%LIBJPEGTURBO%/libjpeg-turbo-%LIBJPEGTURBO%.tar.gz" 6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e || goto error
 call :downloadfile "libwebp-%WEBP%.tar.gz" "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-%WEBP%.tar.gz" e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564 || goto error
-call :downloadfile "%SDL%.zip" "https://github.com/SternXD/SDL3-uwp/archive/refs/heads/%SDL%.zip" 1149c0965c35474f0176f0333ec7450bcbda6d5500b2d409442d37e9b5a16d8b || goto error
+rem SDL's repository moved and the branch archive checksum changed.
+rem Git verifies the pinned commit and tree objects; never accept a mutable ZIP with a new hash.
+where git.exe >nul 2>nul || goto error
+if exist "SDL3-uwp-%SDL%" rmdir /S /Q "SDL3-uwp-%SDL%"
+if exist "SDL3-uwp-%SDL%" goto error
+git init -q "SDL3-uwp-%SDL%" || goto error
+git -C "SDL3-uwp-%SDL%" -c fetch.fsckObjects=true -c transfer.fsckObjects=true fetch --no-tags --depth=1 https://github.com/XboxEmulationHub/SDL3-UWP.git %SDL_COMMIT% || goto error
+git -C "SDL3-uwp-%SDL%" checkout --detach %SDL_COMMIT% || goto error
+git -C "SDL3-uwp-%SDL%" fsck --no-reflogs --full || goto error
+set "SDL_ACTUAL="
+for /f %%S in ('git -C "SDL3-uwp-%SDL%" rev-parse HEAD') do set "SDL_ACTUAL=%%S"
+if /i not "%SDL_ACTUAL%"=="%SDL_COMMIT%" goto error
+echo HUB_PS2_SDL_SOURCE_OK=%SDL_COMMIT%
 call :downloadfile "lz4-%LZ4%.zip" "https://github.com/lz4/lz4/archive/refs/tags/v%LZ4%.zip" 3224b4c80f351f194984526ef396f6079bd6332dd9825c72ac0d7a37b3cdc565 || goto error
 call :downloadfile "zlib%ZLIBSHORT%.zip" "https://github.com/madler/zlib/releases/download/v%ZLIB%/zlib%ZLIBSHORT%.zip" e8bf55f3017aa181690990cb58a994e77885da140609fc8f94abe9b65d2cae28 || goto error
 call :downloadfile "zstd-%ZSTD%.zip" "https://github.com/facebook/zstd/archive/refs/tags/v%ZSTD%.zip" 7897bc5d620580d9b7cd3539c44b59d78f3657d33663fe97a145e07b4ebd69a4 || goto error
@@ -219,8 +233,6 @@ ninja -C build install || goto error
 cd .. || goto error
 
 echo Building SDL...
-rmdir /S /Q "SDL3-uwp-%SDL%"
-%SEVENZIP% x "%SDL%.zip" || goto error
 cd "SDL3-uwp-%SDL%" || goto error
 cmake -B build -DCMAKE_BUILD_TYPE=Release %UWP_CMAKE_FLAGS% %FORCEPDB% -DCMAKE_INSTALL_PREFIX="%INSTALLDIR%" -DBUILD_SHARED_LIBS=ON -DSDL_SHARED=ON -DSDL_STATIC=OFF -G Ninja || goto error
 cmake --build build --parallel || goto error
