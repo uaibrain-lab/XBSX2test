@@ -1102,15 +1102,15 @@ static void DrawEmbeddedMenu()
 		tr("Game properties", "Propriedades do jogo", "Propiedades del juego"),
 		tr("Achievements", "Conquistas", "Logros"), tr("Leaderboards", "Classificacoes", "Clasificaciones")
 	};
-	const unsigned groups[6][6] = {{0,1,11,14,3,5},{1,2,10,9},{11,7,8},{14,15,13},{3,4,12},{5,6}};
-	const unsigned lengths[] = {6,4,3,3,3,2};
+	const unsigned groups[6][6] = {{0,1,11,13,3,5},{1,2,10,9},{11,7,8},{13},{3,4,12},{5,6}};
+	const unsigned lengths[] = {6,4,3,1,3,2};
 	const char* categories[] = {labels[0], tr("Saves", "Salvamentos", "Guardados"),
 		tr("Settings", "Configuracoes", "Configuracion"), tr("Game information", "Informacoes do jogo", "Informacion del juego"),
 		tr("System", "Sistema", "Sistema"), tr("Exit", "Sair", "Salir")};
 	const char* notices[] = {"", tr("Working...", "Aguarde...", "Procesando..."),
 		tr("Completed", "Concluido", "Completado"), tr("Action unavailable or failed", "Acao indisponivel ou falhou", "Accion no disponible o fallida"),
 		tr("Press A again to confirm", "Pressione A novamente para confirmar", "Pulsa A otra vez para confirmar"),
-		tr("Pausing...", "Pausando...", "Pausando..."), tr("Hardcore restriction", "Restricao do modo hardcore", "Restriccion hardcore"), ""};
+		tr("Pausing...", "Pausando...", "Pausando..."), "", ""};
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	if (screen.x <= 0 || screen.y <= 0)
 		return;
