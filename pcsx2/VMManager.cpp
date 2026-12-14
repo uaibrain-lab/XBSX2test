@@ -663,6 +663,11 @@ void VMManager::LoadCoreSettings(SettingsInterface& si)
 	SettingsLoadWrapper slw(si);
 	EmuConfig.LoadSave(slw);
 	Patch::ApplyPatchSettingOverrides();
+	// Per-game INIs must not re-enable native RetroAchievements in Arara.
+	if (Host::Internal::GetBaseSettingsLayer()->GetBoolValue("Jadyx", "Embedded", false)) {
+		EmuConfig.Achievements.Enabled = false;
+		EmuConfig.Achievements.HardcoreMode = false;
+	}
 
 	// Achievements hardcore mode disallows setting some configuration options.
 	EnforceAchievementsChallengeModeSettings();
