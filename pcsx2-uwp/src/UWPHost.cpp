@@ -1239,8 +1239,8 @@ bool UWPHost::InitializeConfig()
 			apply_int("Audio", "ExpandLowCutoff", "SPU2/Output", "ExpandLowCutoff", 0, 100);
 			apply_int("Audio", "ExpandHighCutoff", "SPU2/Output", "ExpandHighCutoff", 0, 100);
 			int aspect = -1;
-			static constexpr const char* aspects[] = {"Auto 4:3/3:2", "4:3", "16:9", "Stretch"};
-			if (jadyx_settings.GetIntValue("Graphics", "Aspect", &aspect) && aspect >= 0 && aspect < 4)
+			static constexpr const char* aspects[] = {"Auto 4:3/3:2", "4:3", "16:9", "Stretch", "10:7"};
+			if (jadyx_settings.GetIntValue("Graphics", "Aspect", &aspect) && aspect >= 0 && aspect < 5)
 				s_base_settings_interface->SetStringValue("EmuCore/GS", "AspectRatio", aspects[aspect]);
 			apply_bool("Graphics", "Widescreen", "EmuCore", "EnableWideScreenPatches");
 			apply_bool("Graphics", "NoInterlace", "EmuCore", "EnableNoInterlacingPatches");
