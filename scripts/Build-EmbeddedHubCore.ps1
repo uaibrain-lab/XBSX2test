@@ -154,13 +154,13 @@ foreach($symbol in @(
         'uaibrain_ps2_core_audio_options_v2',
         'uaibrain_ps2_core_usb_subtypes_v2',
         'uaibrain_ps2_core_usb_options_v2',
-        'uaibrain_ps2_core_usb_binding_v2'
+        'uaibrain_ps2_core_usb_binding_v2','uaibrain_ps2_core_bind_achievement_memory_v1'
 )){
  if($exports -notmatch ('(?m)\b'+[regex]::Escape($symbol)+'\s*$')){
   throw "HUB_PS2_REQUIRED_EXPORT_MISSING=$symbol"
  }
 }
-Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=16"
+Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=17"
 $afterRevision=(& git -C $root rev-parse HEAD | Out-String).Trim()
 if($LASTEXITCODE -ne 0 -or $afterRevision -ne $sourceRevision){throw "HUB_PS2_SOURCE_CHANGED"}
 $sourceDirty=(& git -C $root status --porcelain --untracked-files=no | Out-String).Trim()
