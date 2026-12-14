@@ -49,6 +49,8 @@ std::atomic<bool> s_boot_queued{false};
 std::atomic<bool> s_exit_after_boot{false};
 std::atomic<bool> s_save_on_exit{true};
 std::atomic<int> s_menu_result{UAIBRAIN_PS2_MENU_IDLE};
+// CPU thread publishes only acknowledged changes.
+std::atomic<int> s_menu_adjusted_value{-1};
 // A failed C ABI callback must not unwind into the Hub's different runtime.
 // Keep the VM unavailable until a fresh app launch can rebuild host state.
 std::atomic<bool> s_bridge_faulted{false};
@@ -311,6 +313,7 @@ void publish_menu_values(){
  ImGuiManager::SetEmbeddedMenuValues(std::move(values),std::move(details));
 }
 int adjust_quick(int argument){
+ s_menu_adjusted_value.store(-1,std::memory_order_release);
  if(argument<0 || argument>=96)return UAIBRAIN_PS2_MENU_FAILED;
  const int id=argument/2, direction=(argument&1)?1:-1;
  const auto it=std::find_if(std::begin(quick_settings),std::end(quick_settings),[id](const auto& s){return s.id==id;});
@@ -343,7 +346,10 @@ int adjust_quick(int argument){
   }
  }
  VMManager::ApplySettings();
- if(read_quick(id)==next)return UAIBRAIN_PS2_MENU_SUCCEEDED;
+ if(read_quick(id)==next){
+  s_menu_adjusted_value.store(id*256+next,std::memory_order_release);
+  return UAIBRAIN_PS2_MENU_SUCCEEDED;
+ }
  // Per-game settings and game fixes retain precedence.
  // Restore the base value rather than leaving a hidden override for a later boot.
  {
@@ -508,6 +514,11 @@ int uaibrain_ps2_core_menu_result_v2(void){
  if(!ready() && s_menu_result.load(std::memory_order_acquire)==UAIBRAIN_PS2_MENU_PENDING)
   return UAIBRAIN_PS2_MENU_FAILED;
  return s_menu_result.load(std::memory_order_acquire);
+}
+
+int uaibrain_ps2_core_menu_adjusted_value_v2(void){
+ if(!ui_thread()||s_menu_result.load(std::memory_order_acquire)!=UAIBRAIN_PS2_MENU_SUCCEEDED)return -1;
+ return s_menu_adjusted_value.exchange(-1,std::memory_order_acq_rel);
 }
 
 int uaibrain_ps2_core_menu_paused_v2(void){

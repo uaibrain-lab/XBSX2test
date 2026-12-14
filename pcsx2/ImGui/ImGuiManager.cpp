@@ -1110,7 +1110,9 @@ static void DrawEmbeddedMenu()
 	const char* notices[] = {"", tr("Working...", "Aguarde...", "Procesando..."),
 		tr("Completed", "Concluido", "Completado"), tr("Action unavailable or failed", "Acao indisponivel ou falhou", "Accion no disponible o fallida"),
 		tr("Press A again to confirm", "Pressione A novamente para confirmar", "Pulsa A otra vez para confirmar"),
-		tr("Pausing...", "Pausando...", "Pausando..."), "", ""};
+		tr("Pausing...", "Pausando...", "Pausando..."),
+		tr("Saved for this game", "Salvo para este jogo", "Guardado para este juego"),
+		tr("Could not save settings", "Não foi possível salvar", "No se pudo guardar")};
 	const ImVec2 screen = ImGui::GetIO().DisplaySize;
 	if (screen.x <= 0 || screen.y <= 0)
 		return;
@@ -1264,8 +1266,10 @@ static void DrawEmbeddedMenu()
 			}
 		}
 	}
-	text(28, 486, notices[notice], 18, IM_COL32(220, 225, 235, 255));
-	draw->AddLine(ImVec2(x+24*scale,y+518*scale),ImVec2(x+676*scale,y+518*scale),IM_COL32(63,70,82,255),scale);
+	text(28, 478, notices[notice], 17, IM_COL32(220, 225, 235, 255));
+	if(quick&&((snapshot>>17)&3u)==1)
+		text(28, 505,tr("Y Save graphics for this game","Y Salvar gráficos para este jogo","Y Guardar gráficos para este juego"),16,IM_COL32(139,216,232,255));
+	draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
 	text(28, 537, quick?tr("LB/RB Tabs    Left/Right Adjust    B Back","LB/RB Abas    Esquerda/Direita Ajustar    B Voltar","LB/RB Pestañas    Izq./Der. Ajustar    B Volver"):
 		tr("A Select    B Back    D-pad Navigate","A Selecionar    B Voltar    Direcional Navegar","A Seleccionar    B Volver    Cruceta Navegar"),17,IM_COL32(173,184,198,255));
 }
