@@ -229,7 +229,7 @@ constexpr QuickSetting quick_settings[] = {
  {9,"EmuCore","EnableWideScreenPatches",QuickKind::toggle,0,1,1},
  {10,"EmuCore","EnableNoInterlacingPatches",QuickKind::toggle,0,1,1},
  {11,"EmuCore","EnableCheats",QuickKind::toggle,0,1,1},
- {17,"EmuCore/GS","upscale_multiplier",QuickKind::scale,1,3,1},
+ {17,"EmuCore/GS","upscale_multiplier",QuickKind::scale,1,8,1},
  {18,"EmuCore/GS","AspectRatio",QuickKind::aspect,0,4,1},
  {19,"EmuCore/GS","VsyncEnable",QuickKind::toggle,0,1,1},
  {20,"EmuCore/GS","filter",QuickKind::integer,0,3,1},

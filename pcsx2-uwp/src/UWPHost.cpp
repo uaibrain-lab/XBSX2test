@@ -996,7 +996,7 @@ bool UWPHost::InitializeConfig()
 			s_jadyx_settings_overlay = true;
 			int resolution = 0, vsync = -1;
 			if (jadyx_settings.GetIntValue("Graphics", "Resolution", &resolution) &&
-				resolution >= 1 && resolution <= 3)
+				resolution >= 1 && resolution <= 8)
 				s_base_settings_interface->SetFloatValue("EmuCore/GS", "upscale_multiplier", static_cast<float>(resolution));
 			if (jadyx_settings.GetIntValue("Graphics", "Vsync", &vsync) && (vsync == 0 || vsync == 1))
 				s_base_settings_interface->SetBoolValue("EmuCore/GS", "VsyncEnable", vsync != 0);

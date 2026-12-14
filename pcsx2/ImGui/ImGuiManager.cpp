@@ -1097,7 +1097,7 @@ static void DrawEmbeddedMenu()
 		tr("Switch renderer", "Trocar renderizador", "Cambiar renderizador"),
 		tr("Swap memory cards", "Inverter memory cards", "Intercambiar tarjetas"),
 		tr("Load backup", "Carregar backup", "Cargar copia"),
-		tr("Quick settings", "Ajustes rapidos", "Ajustes rapidos"),
+		tr("Graphics and audio", "Gráficos e áudio", "Gráficos y audio"),
 		tr("Eject disc", "Ejetar disco", "Expulsar disco"),
 		tr("Game properties", "Propriedades do jogo", "Propiedades del juego"),
 		tr("Achievements", "Conquistas", "Logros"), tr("Leaderboards", "Classificacoes", "Clasificaciones")
@@ -1105,7 +1105,7 @@ static void DrawEmbeddedMenu()
 	const unsigned groups[6][6] = {{0,1,11,13,3,5},{1,2,10,9},{11,7,8},{13},{3,4,12},{5,6}};
 	const unsigned lengths[] = {6,4,3,1,3,2};
 	const char* categories[] = {labels[0], tr("Saves", "Salvamentos", "Guardados"),
-		tr("Settings", "Configuracoes", "Configuracion"), tr("Game information", "Informacoes do jogo", "Informacion del juego"),
+		tr("Settings", "Configurações", "Configuración"), tr("Game information", "Informacoes do jogo", "Informacion del juego"),
 		tr("System", "Sistema", "Sistema"), tr("Exit", "Sair", "Salir")};
 	const char* notices[] = {"", tr("Working...", "Aguarde...", "Procesando..."),
 		tr("Completed", "Concluido", "Completado"), tr("Action unavailable or failed", "Acao indisponivel ou falhou", "Accion no disponible o fallida"),
@@ -1115,15 +1115,27 @@ static void DrawEmbeddedMenu()
 	if (screen.x <= 0 || screen.y <= 0)
 		return;
 	const float scale = std::min(screen.x / 1280.0f, screen.y / 720.0f);
-	const float x = (screen.x - 640.0f * scale) * 0.5f;
-	const float y = (screen.y - 420.0f * scale) * 0.5f;
+	const float x = (screen.x-1280*scale)*0.5f+48*scale;
+	const float y = (screen.y - 580.0f * scale) * 0.5f;
 	auto* draw = ImGui::GetForegroundDrawList();
-	draw->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(0, 0, 0, 172));
-	draw->AddRectFilled(ImVec2(x, y), ImVec2(x + 640 * scale, y + 420 * scale), IM_COL32(19, 21, 24, 255), 12 * scale);
+	draw->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(0, 0, 0, 45));
+	draw->AddRectFilled(ImVec2(x+4*scale,y+8*scale), ImVec2(x+704*scale,y+588*scale), IM_COL32(0,0,0,100), 20*scale);
+	draw->AddRectFilled(ImVec2(x, y), ImVec2(x + 700 * scale, y + 580 * scale), IM_COL32(19, 21, 24, 250), 20 * scale);
+	draw->AddRect(ImVec2(x,y),ImVec2(x+700*scale,y+580*scale),IM_COL32(63,70,82,255),20*scale);
+	const auto row = [&](float dy,bool focused){
+		draw->AddRectFilled(ImVec2(x+20*scale,y+dy*scale),ImVec2(x+680*scale,y+(dy+48)*scale),
+			focused?IM_COL32(48,58,70,255):IM_COL32(29,32,38,255),10*scale);
+		if(focused){
+			draw->AddRect(ImVec2(x+20*scale,y+dy*scale),ImVec2(x+680*scale,y+(dy+48)*scale),IM_COL32(139,216,232,220),10*scale);
+			draw->AddRectFilled(ImVec2(x+24*scale,y+(dy+11)*scale),ImVec2(x+28*scale,y+(dy+37)*scale),IM_COL32(139,216,232,255),2*scale);
+		}
+	};
 	const auto text = [&](float dx, float dy, const char* label, float size, u32 color = IM_COL32(245,245,247,255)) {
 		draw->AddText(s_standard_font, size * scale, ImVec2(x + dx * scale, y + dy * scale), color, label);
 	};
-	text(24, 18, "Arara / PS2", 26);
+	text(28, 18, "ARARA", 28);
+	text(28, 55, quick?tr("Settings", "Configurações", "Configuración"):tr("Pause menu", "Menu de pausa", "Menú de pausa"), 20, IM_COL32(173,184,198,255));
+	text(500, 26, "PlayStation 2", 19, IM_COL32(139,216,232,255));
 	if (quick)
 	{
 		const unsigned bank = (snapshot >> 17) & 3u;
@@ -1186,15 +1198,29 @@ static void DrawEmbeddedMenu()
 		};
 		std::vector<int> values;
 		{ std::lock_guard lock(s_embedded_menu_values_mutex); values = s_embedded_menu_values; }
-		text(24, 52, bank==0 ? tr("General","Geral","General") : bank==1 ? tr("Graphics","Gráficos","Gráficos") : "OSD", 17);
+		const char* banks[]={tr("General","Geral","General"),tr("Graphics","Gráficos","Gráficos"),"OSD"};
+		for(unsigned k=0;k<3;++k){
+			const float bx=24.0f+k*217.0f;
+			draw->AddRectFilled(ImVec2(x+bx*scale,y+94*scale),ImVec2(x+(bx+208)*scale,y+132*scale),
+				k==bank?IM_COL32(48,58,70,255):IM_COL32(29,32,38,255),9*scale);
+			text(bx+16,103,banks[k],18,k==bank?IM_COL32(139,216,232,255):IM_COL32(173,184,198,255));
+		}
 		const unsigned first = selected < 6 ? 0 : std::min(selected-5, count-6);
 		for(unsigned i=first;i<std::min(first+6,count);++i)
 		{
 			const unsigned id=bank*16+i;
-			const float row_y=80.0f+(i-first)*42.0f;
-			if(i==selected)draw->AddRectFilled(ImVec2(x+18*scale,y+row_y*scale),ImVec2(x+622*scale,y+(row_y+38)*scale),IM_COL32(58,67,80,255),6*scale);
-			text(32,row_y+7,i?label(id):tr("Back","Voltar","Volver"),19);
-			if(i && id<values.size()) { const auto v=value_text(id,values[id]); text(455,row_y+7,v.c_str(),18); }
+			const float row_y=148.0f+(i-first)*54.0f;
+			row(row_y,i==selected);
+			draw->PushClipRect(ImVec2(x+40*scale,y+row_y*scale),ImVec2(x+442*scale,y+(row_y+48)*scale),true);
+			text(42,row_y+12,i?label(id):tr("Back","Voltar","Volver"),20);
+			draw->PopClipRect();
+			if(i && id<values.size()) {
+				const auto v=value_text(id,values[id]);
+				draw->PushClipRect(ImVec2(x+466*scale,y+row_y*scale),ImVec2(x+650*scale,y+(row_y+48)*scale),true);
+				text(470,row_y+13,v.c_str(),19,i==selected?IM_COL32(139,216,232,255):IM_COL32(205,210,220,255));
+				draw->PopClipRect();
+				if(i==selected){text(446,row_y+13,"<",18,IM_COL32(139,216,232,255));text(658,row_y+13,">",18,IM_COL32(139,216,232,255));}
+			}
 		}
 	}
 	else if(detail==1)
@@ -1203,8 +1229,8 @@ static void DrawEmbeddedMenu()
 		{ std::lock_guard lock(s_embedded_menu_values_mutex); details=s_embedded_game_details; }
 		const unsigned offset=(snapshot>>17)&32767u;
 		const unsigned start=std::min(offset, details.size()>6 ? static_cast<unsigned>(details.size()-6) : 0u);
-		draw->PushClipRect(ImVec2(x+20*scale,y+65*scale),ImVec2(x+620*scale,y+340*scale),true);
-		for(unsigned i=start;i<details.size() && i<start+6;++i)text(24,75+(i-start)*42.0f,details[i].c_str(),19);
+		draw->PushClipRect(ImVec2(x+20*scale,y+105*scale),ImVec2(x+680*scale,y+475*scale),true);
+		for(unsigned i=start;i<details.size() && i<start+6;++i)text(28,120+(i-start)*50.0f,details[i].c_str(),20);
 		draw->PopClipRect();
 	}
 	else if(detail)
@@ -1216,10 +1242,9 @@ static void DrawEmbeddedMenu()
 		for (unsigned i = 0; i < lengths[category]; ++i)
 		{
 			const unsigned id = groups[category][i];
-			const float row_y = 65.0f + i * 45.0f;
-			if (id == selected)
-				draw->AddRectFilled(ImVec2(x + 18 * scale, y + row_y * scale), ImVec2(x + 622 * scale, y + (row_y + 40) * scale), IM_COL32(58, 67, 80, 255), 6 * scale);
-			text(32, row_y + 8, category == 0 ? categories[i] : labels[id], 21);
+			const float row_y = 112.0f + i * 60.0f;
+			row(row_y,id==selected);
+			text(42, row_y + 11, category == 0 ? categories[i] : labels[id], 22);
 			if (category == 1 && (id == 1 || id == 2 || id == 10))
 			{
 				const auto value = fmt::format("Slot {}", slot);
@@ -1227,8 +1252,10 @@ static void DrawEmbeddedMenu()
 			}
 		}
 	}
-	text(24, 348, notices[notice], 18, IM_COL32(220, 225, 235, 255));
-	text(24, 384, tr("A Select   B Back   D-pad Navigate", "A Selecionar   B Voltar   Direcional Navegar", "A Seleccionar   B Volver   Cruceta Navegar"), 17);
+	text(28, 486, notices[notice], 18, IM_COL32(220, 225, 235, 255));
+	draw->AddLine(ImVec2(x+24*scale,y+518*scale),ImVec2(x+676*scale,y+518*scale),IM_COL32(63,70,82,255),scale);
+	text(28, 537, quick?tr("LB/RB Tabs    Left/Right Adjust    B Back","LB/RB Abas    Esquerda/Direita Ajustar    B Voltar","LB/RB Pestañas    Izq./Der. Ajustar    B Volver"):
+		tr("A Select    B Back    D-pad Navigate","A Selecionar    B Voltar    Direcional Navegar","A Seleccionar    B Volver    Cruceta Navegar"),17,IM_COL32(173,184,198,255));
 }
 #endif
 
