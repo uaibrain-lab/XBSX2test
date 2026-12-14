@@ -984,6 +984,10 @@ bool UWPHost::InitializeConfig()
 		// Runtime-only marker for the GS compositor; never written to PCSX2.ini.
 		s_jadyx_settings_overlay = true;
 		s_base_settings_interface->SetBoolValue("Jadyx", "Embedded", true);
+		// Arara owns local achievements. Never enable native RA account modes in the embedded session.
+		s_base_settings_interface->SetBoolValue("Achievements","Enabled",false);
+		s_base_settings_interface->SetBoolValue("Achievements","ChallengeMode",false);
+		s_base_settings_interface->SetBoolValue("Achievements","UseRAIntegration",false);
 		const auto session_path = Path::Combine(EmuFolders::DataRoot, "jadyx-ps2-session.ini");
 		const bool session_exists = FileSystem::FileExists(session_path.c_str());
 		INISettingsInterface jadyx_settings(session_exists ? session_path : Path::Combine(EmuFolders::DataRoot, "jadyx-ps2.ini"));
@@ -1209,20 +1213,6 @@ bool UWPHost::InitializeConfig()
 			apply_int("System", "EEDivRounding", "EmuCore/CPU", "FPUDiv.Roundmode", 0, 3);
 			apply_int("System", "VU0Rounding", "EmuCore/CPU", "VU0.Roundmode", 0, 3);
 			apply_int("System", "VU1Rounding", "EmuCore/CPU", "VU1.Roundmode", 0, 3);
-			apply_bool("Achievements", "Enabled", "Achievements", "Enabled");
-			apply_bool("Achievements", "ChallengeMode", "Achievements", "ChallengeMode");
-			apply_bool("Achievements", "SpectatorMode", "Achievements", "SpectatorMode");
-			apply_bool("Achievements", "EncoreMode", "Achievements", "EncoreMode");
-			apply_bool("Achievements", "UnofficialTestMode", "Achievements", "UnofficialTestMode");
-			apply_bool("Achievements", "Notifications", "Achievements", "Notifications");
-			apply_bool("Achievements", "LeaderboardNotifications", "Achievements", "LeaderboardNotifications");
-			apply_bool("Achievements", "SoundEffects", "Achievements", "SoundEffects");
-			apply_bool("Achievements", "Overlays", "Achievements", "Overlays");
-			apply_bool("Achievements", "LBOverlays", "Achievements", "LBOverlays");
-			apply_int("Achievements", "NotificationPosition", "Achievements", "NotificationPosition", 0, 8);
-			apply_int("Achievements", "OverlayPosition", "Achievements", "OverlayPosition", 0, 8);
-			apply_int("Achievements", "NotificationsDuration", "Achievements", "NotificationsDuration", 3, 30);
-			apply_int("Achievements", "LeaderboardsDuration", "Achievements", "LeaderboardsDuration", 3, 30);
 			apply_bool("Saves", "Slot3", "MemoryCards", "Multitap1_Slot2_Enable");
 			apply_bool("Saves", "Slot4", "MemoryCards", "Multitap1_Slot3_Enable");
 			apply_bool("Saves", "Slot5", "MemoryCards", "Multitap1_Slot4_Enable");
@@ -1232,7 +1222,8 @@ bool UWPHost::InitializeConfig()
 			apply_bool("Saves", "BackupSavestate", "EmuCore", "BackupSavestate");
 			apply_int("Saves", "CompressionType", "EmuCore", "SavestateCompressionType", 0, 2);
 			apply_int("Saves", "CompressionLevel", "EmuCore", "SavestateCompressionRatio", 0, 3);
-			apply_index("Audio", "ExpandBlockSize", "SPU2/Output", "ExpandBlockSize", {128,256,512,1024,2048,4096,8192});
+			// Keep legacy profile indices stable; clamp the two formerly exposed invalid values.
+			apply_index("Audio", "ExpandBlockSize", "SPU2/Output", "ExpandBlockSize", {256,256,512,1024,2048,4096,4096});
 			apply_float("Audio", "ExpandCircularWrap", "SPU2/Output", "ExpandCircularWrap", 0, 360, 1.0f);
 			const auto apply_signed_percent = [&](const char* key) {
 				int value;
@@ -1258,6 +1249,7 @@ bool UWPHost::InitializeConfig()
 			apply_bool("Audio", "Mute", "SPU2/Output", "OutputMuted");
 			apply_int("Audio", "Buffer", "SPU2/Output", "BufferMS", 10, 500);
 			apply_bool("Audio", "MinimalLatency", "SPU2/Output", "OutputLatencyMinimal");
+			apply_bool("System", "HostFs", "EmuCore", "HostFs");
 			apply_bool("System", "FastBoot", "EmuCore", "EnableFastBoot");
 			apply_bool("System", "FastForwardBoot", "EmuCore", "EnableFastBootFastForward");
 			apply_bool("System", "GameFixes", "EmuCore", "EnableGameFixes");
@@ -1540,6 +1532,13 @@ bool UWPHost::InitializeConfig()
 					s_base_settings_interface->SetStringValue("Filenames", "BIOS", bios.c_str());
 				else Console.Error("Jadyx: selected PS2 BIOS failed native validation.");
 			}
+			apply_bool("Saves","FolderCardFilter","Jadyx","FolderCardFilter");
+			// Eject on boot means no card inserted in that slot for this session.
+			for(unsigned slot=0;slot<8;++slot){
+				const auto key=slot<2?fmt::format("Slot{}",slot+1):fmt::format("Multitap{}_Slot{}",FileMcd_GetMtapPort(slot)+1,FileMcd_GetMtapSlot(slot)+1);
+				if(jadyx_settings.GetIntValue("Saves",fmt::format("EjectSlot{}",slot+1).c_str(),&resolution)&&resolution==1)
+					s_base_settings_interface->SetBoolValue("MemoryCards",(key+"_Enable").c_str(),false);
+			}
 			if (local_folder("MemoryCards", "memcards")) {
 				const auto folder=Path::Combine(EmuFolders::DataRoot,"memcards");
 				std::array<std::string,8> selected{}, original{}, native_keys{};
@@ -1560,6 +1559,8 @@ bool UWPHost::InitializeConfig()
 							selected[slot]=choice;
 					}
 				}
+				if(jadyx_settings.GetBoolValue("Saves","SwapPrimaryCards",false))
+					std::swap(selected[0],selected[1]);
 				bool duplicate=false;
 				for(unsigned i=0;i<8;++i)for(unsigned j=i+1;j<8;++j)
 					if(!selected[i].empty() && _stricmp(selected[i].c_str(),selected[j].c_str())==0)duplicate=true;
