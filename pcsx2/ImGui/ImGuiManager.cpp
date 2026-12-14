@@ -1102,8 +1102,8 @@ static void DrawEmbeddedMenu()
 		tr("Game properties", "Propriedades do jogo", "Propiedades del juego"),
 		tr("Achievements", "Conquistas", "Logros"), tr("Leaderboards", "Classificacoes", "Clasificaciones")
 	};
-	const unsigned groups[6][6] = {{0,1,11,13,3,5},{1,2,10,9},{11,7,8},{13},{3,4,12},{5,6}};
-	const unsigned lengths[] = {6,4,3,1,3,2};
+	const unsigned groups[6][6] = {{0,1,11,13,3,5},{1,2,10,9},{11,1,2,7,8},{13},{3,4,12},{5,6}};
+	const unsigned lengths[] = {6,4,5,1,3,2};
 	const char* categories[] = {labels[0], tr("Saves", "Salvamentos", "Guardados"),
 		tr("Settings", "Configurações", "Configuración"), tr("Game information", "Informacoes do jogo", "Informacion del juego"),
 		tr("System", "Sistema", "Sistema"), tr("Exit", "Sair", "Salir")};
@@ -1134,7 +1134,7 @@ static void DrawEmbeddedMenu()
 		draw->AddText(s_standard_font, size * scale, ImVec2(x + dx * scale, y + dy * scale), color, label);
 	};
 	text(28, 18, "ARARA", 28);
-	text(28, 55, quick?tr("Settings", "Configurações", "Configuración"):tr("Pause menu", "Menu de pausa", "Menú de pausa"), 20, IM_COL32(173,184,198,255));
+	text(28, 55, quick||(!detail&&category==2)?tr("Settings", "Configurações", "Configuración"):tr("Pause menu", "Menu de pausa", "Menú de pausa"), 20, IM_COL32(173,184,198,255));
 	text(500, 26, "PlayStation 2", 19, IM_COL32(139,216,232,255));
 	if (quick)
 	{
@@ -1248,7 +1248,15 @@ static void DrawEmbeddedMenu()
 			const unsigned id = groups[category][i];
 			const float row_y = 112.0f + i * 60.0f;
 			row(row_y,id==selected);
-			text(42, row_y + 11, category == 0 ? categories[i] : labels[id], 22);
+			const char* label=category==0?categories[i]:labels[id];
+			if(category==2){
+				if(id==11)label=tr("Graphics","Gráficos","Gráficos");
+				else if(id==1)label=tr("Audio and emulation","Áudio e emulação","Audio y emulación");
+				else if(id==2)label=tr("Performance indicators","Indicadores de desempenho","Indicadores de rendimiento");
+			}
+			text(42,row_y+11,label,22);
+			if((category==0&&id!=0)||(category==2&&(id==11||id==1||id==2)))
+				text(650,row_y+12,">",20,id==selected?IM_COL32(139,216,232,255):IM_COL32(173,184,198,255));
 			if (category == 1 && (id == 1 || id == 2 || id == 10))
 			{
 				const auto value = fmt::format("Slot {}", slot);
