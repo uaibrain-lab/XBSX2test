@@ -529,6 +529,11 @@ void FullscreenUI::PauseForMenuOpen(bool set_pause_menu_open)
 
 void FullscreenUI::OpenPauseMenu()
 {
+	// The embedded Arara host owns the pause chord, input and VM pause lifecycle.
+	// Opening the legacy fullscreen menu here would create a second competing menu.
+	if (Host::GetBaseBoolSettingValue("Jadyx", "Embedded", false))
+		return;
+
 	if (!VMManager::HasValidVM())
 		return;
 
