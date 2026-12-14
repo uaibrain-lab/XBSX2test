@@ -189,10 +189,9 @@ static CoreUI::CoreWindow::Closed_revoker s_window_closed_event;
 
 UWPHost::EmbeddedBootState UWPHost::GetEmbeddedBootState()
 {
-    const auto state = s_hub_boot_state.load(std::memory_order_acquire);
-    if (state == EmbeddedBootState::Active && VMManager::GetState() == VMState::Shutdown)
-        return EmbeddedBootState::Stopped;
-    return state;
+    // VMManager publishes Shutdown before its final callbacks/settings cleanup.
+    // Only the CPU thread may publish Stopped after the embedded teardown barrier.
+    return s_hub_boot_state.load(std::memory_order_acquire);
 }
 static u32 s_hub_panel_width = 0;
 static u32 s_hub_panel_height = 0;
@@ -611,7 +610,11 @@ void EmuThread::run()
 				destroyVM();
 				processEventQueue();
 				if (s_hub_embedded.load(std::memory_order_acquire))
+				{
 					stopFullscreenUI();
+					// destroyVM has finished its callbacks and settings reload; GS is closed.
+					s_hub_boot_state.store(UWPHost::EmbeddedBootState::Stopped, std::memory_order_release);
+				}
 				else if (!m_shutdown_flag.load(std::memory_order_acquire) && !VMManager::HasValidVM() && !MTGS::IsOpen())
 					startFullscreenUI(isFullscreen());
 				break;
@@ -1781,6 +1784,10 @@ void UWPHost::ConfirmShutdown(const std::shared_ptr<ShutdownRequest>& request)
 
 void UWPHost::RequestShutdown(bool allow_confirm, bool allow_save_state, bool default_save_state, bool exit_application)
 {
+	// The embedded frontend never owns application lifetime. A native exit
+	// action stops the guest only; the hub will join the CPU thread itself.
+	if (s_hub_embedded.load(std::memory_order_acquire))
+		exit_application = false;
 	const auto thread = GetEmuThread();
 	if (!thread)
 	{
@@ -2533,8 +2540,10 @@ bool UWPHost::ProcessPendingEvents()
 
 bool UWPHost::Shutdown()
 {
+	OutputDebugStringA("PS2 teardown: joining CPU/GS/save workers\n");
 	if (!EmuThread::stop())
 		return false;
+	OutputDebugStringA("PS2 teardown: CPU joined; releasing UI bindings\n");
 	CancelGameListRefresh();
 	s_shutdown_request.reset();
 	// Ensure config is written. Prevents destruction order issues.
@@ -2578,5 +2587,6 @@ bool UWPHost::Shutdown()
 	s_window_info = {};
 	s_dispatcher = nullptr;
 	s_window = nullptr;
+	OutputDebugStringA("PS2 teardown: UI bindings released\n");
 	return true;
 }
