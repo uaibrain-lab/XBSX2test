@@ -232,7 +232,7 @@ constexpr QuickSetting quick_settings[] = {
  {10,"EmuCore","EnableNoInterlacingPatches",QuickKind::toggle,0,1,1},
  {11,"EmuCore","EnableCheats",QuickKind::toggle,0,1,1},
  {17,"EmuCore/GS","upscale_multiplier",QuickKind::scale,1,8,1},
- {18,"EmuCore/GS","AspectRatio",QuickKind::aspect,0,4,1},
+ {18,"EmuCore/GS","AspectRatio",QuickKind::aspect,0,5,1},
  {19,"EmuCore/GS","VsyncEnable",QuickKind::toggle,0,1,1},
  {20,"EmuCore/GS","filter",QuickKind::integer,0,3,1},
  {21,"EmuCore/GS","linear_present_mode",QuickKind::integer,0,2,1},
@@ -272,7 +272,8 @@ int read_quick(int id){
   case 10: return static_cast<int>(EmuConfig.EnableNoInterlacingPatches);
   case 11: return static_cast<int>(EmuConfig.EnableCheats);
   case 17: return static_cast<int>(std::lround(EmuConfig.GS.UpscaleMultiplier));
-  case 18: return static_cast<int>(EmuConfig.GS.AspectRatio);
+  case 18: return Host::GetBaseBoolSettingValue("Jadyx","AutoDisplayAspect",false) &&
+   EmuConfig.GS.AspectRatio==AspectRatioType::RAuto4_3_3_2 ? 5 : static_cast<int>(EmuConfig.GS.AspectRatio);
   case 19: return static_cast<int>(EmuConfig.GS.VsyncEnable);
   case 20: return static_cast<int>(EmuConfig.GS.TextureFiltering);
   case 21: return static_cast<int>(EmuConfig.GS.LinearPresent);
@@ -332,6 +333,7 @@ int adjust_quick(int argument){
  if(next==old)return UAIBRAIN_PS2_MENU_SUCCEEDED;
  std::string previous;
  bool had_value=false;
+ bool previous_auto=false,previous_wide=false;
  {
   auto lock=Host::GetSettingsLock();
   auto* base=Host::Internal::GetBaseSettingsLayer();
@@ -341,7 +343,14 @@ int adjust_quick(int argument){
    case QuickKind::toggle:base->SetBoolValue(s.section,s.key,next!=0);break;
    case QuickKind::percent:base->SetFloatValue(s.section,s.key,next/100.0f);break;
    case QuickKind::scale:base->SetFloatValue(s.section,s.key,static_cast<float>(next));break;
-   case QuickKind::aspect:base->SetStringValue(s.section,s.key,Pcsx2Config::GSOptions::AspectRatioNames[next]);break;
+   case QuickKind::aspect:
+    previous_auto=base->GetBoolValue("Jadyx","AutoDisplayAspect",false);
+    previous_wide=base->GetBoolValue("EmuCore","EnableWideScreenPatches",false);
+    base->SetBoolValue("Jadyx","AutoDisplayAspect",next==5);
+    base->SetStringValue(s.section,s.key,Pcsx2Config::GSOptions::AspectRatioNames[next==5?1:next]);
+    if(next==5)base->SetBoolValue("EmuCore","EnableWideScreenPatches",base->GetBoolValue("Jadyx","WideDisplay",false));
+    else if(previous_auto)base->SetBoolValue("EmuCore","EnableWideScreenPatches",false);
+    break;
    default:base->SetIntValue(s.section,s.key,next);break;
   }
  }
@@ -358,6 +367,10 @@ int adjust_quick(int argument){
   if(!base)return UAIBRAIN_PS2_MENU_FAILED;
   if(had_value)base->SetStringValue(s.section,s.key,previous.c_str());
   else base->DeleteValue(s.section,s.key);
+  if(s.kind==QuickKind::aspect){
+   base->SetBoolValue("Jadyx","AutoDisplayAspect",previous_auto);
+   base->SetBoolValue("EmuCore","EnableWideScreenPatches",previous_wide);
+  }
  }
  VMManager::ApplySettings();
  return UAIBRAIN_PS2_MENU_FAILED;

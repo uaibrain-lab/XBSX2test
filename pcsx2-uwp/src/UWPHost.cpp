@@ -1240,9 +1240,17 @@ bool UWPHost::InitializeConfig()
 			apply_int("Audio", "ExpandHighCutoff", "SPU2/Output", "ExpandHighCutoff", 0, 100);
 			int aspect = -1;
 			static constexpr const char* aspects[] = {"Auto 4:3/3:2", "4:3", "16:9", "Stretch", "10:7"};
-			if (jadyx_settings.GetIntValue("Graphics", "Aspect", &aspect) && aspect >= 0 && aspect < 5)
-				s_base_settings_interface->SetStringValue("EmuCore/GS", "AspectRatio", aspects[aspect]);
+			if (jadyx_settings.GetIntValue("Graphics", "Aspect", &aspect) && aspect >= 0 && aspect <= 5)
+				s_base_settings_interface->SetStringValue("EmuCore/GS", "AspectRatio", aspects[aspect==5?0:aspect]);
+			// Auto display keeps the native compositor's patch-aware aspect calculation.
+			// Enable widescreen patches only for a genuinely wide output surface.
+			const bool wide_display = s_hub_panel_height != 0 &&
+				static_cast<double>(s_hub_panel_width)/s_hub_panel_height >= 1.70;
+			s_base_settings_interface->SetBoolValue("Jadyx","WideDisplay",wide_display);
+			s_base_settings_interface->SetBoolValue("Jadyx","AutoDisplayAspect",aspect==5);
 			apply_bool("Graphics", "Widescreen", "EmuCore", "EnableWideScreenPatches");
+			if(aspect==5)
+				s_base_settings_interface->SetBoolValue("EmuCore","EnableWideScreenPatches",wide_display);
 			apply_bool("Graphics", "NoInterlace", "EmuCore", "EnableNoInterlacingPatches");
 			apply_int("Audio", "Volume", "SPU2/Output", "StandardVolume", 0, 200);
 			apply_int("Audio", "FastVolume", "SPU2/Output", "FastForwardVolume", 0, 200);

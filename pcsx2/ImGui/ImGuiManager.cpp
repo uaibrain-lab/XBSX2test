@@ -1190,7 +1190,7 @@ static void DrawEmbeddedMenu()
 		case 1: case 2: return fmt::format("{}%", value);
 		case 4: case 5: case 6: return fmt::format("{}%", value);
 		case 17: return fmt::format("{}x", value);
-		case 18: { const char* v[]={"Stretch","Auto","4:3","16:9","10:7"}; return value>=0 && value<5 ? v[value] : "?"; }
+		case 18: { const char* v[]={tr("Stretch","Esticar","Estirar"),tr("Original","Original","Original"),"4:3","16:9","10:7",tr("Auto (display)","Auto (tela)","Auto (pantalla)")}; return value>=0 && value<6 ? v[value] : "?"; }
 		case 20: { const char* v[]={"Nearest","Forced","PS2","Forced / sprites"}; return value>=0 && value<4 ? v[value] : "?"; }
 		case 21: { const char* v[]={tr("Off","Desativado","Desactivado"),tr("Smooth","Suave","Suave"),tr("Sharp","Nítido","Nítido")}; return value>=0 && value<3 ? v[value] : "?"; }
 		case 22: { const char* v[]={"Auto","Off","Weave TFF","Weave BFF","Bob TFF","Bob BFF","Blend TFF","Blend BFF","Adaptive TFF","Adaptive BFF"}; return value>=0 && value<10 ? v[value] : "?"; }
