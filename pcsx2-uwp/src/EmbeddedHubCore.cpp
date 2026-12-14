@@ -52,6 +52,8 @@ std::atomic<int> s_menu_result{UAIBRAIN_PS2_MENU_IDLE};
 // A failed C ABI callback must not unwind into the Hub's different runtime.
 // Keep the VM unavailable until a fresh app launch can rebuild host state.
 std::atomic<bool> s_bridge_faulted{false};
+// A slow CPU/GS/save join is not a permanent ABI fault. Ownership remains here.
+std::atomic<bool> s_release_pending{false};
 void bridge_fault(const char* operation) noexcept {
  s_bridge_faulted.store(true,std::memory_order_release);
  OutputDebugStringA(operation);
@@ -76,7 +78,8 @@ std::string utf8_path(const wchar_t* path) {
 int attach_panel(void* abi,uint32_t width,uint32_t height) {
  if(!abi||width<64||height<64||width>4096||height>4096)return 0;
  std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
- if(!guard.owns_lock()||s_bridge_faulted.load(std::memory_order_acquire))return 0;
+ if(!guard.owns_lock()||s_bridge_faulted.load(std::memory_order_acquire)||
+    s_release_pending.load(std::memory_order_acquire))return 0;
  if(s_attached.load())return 1;
  try {
   const auto window=winrt::Windows::UI::Core::CoreWindow::GetForCurrentThread();
@@ -391,8 +394,11 @@ const UaiBrainPs2CoreApiV2* uaibrain_ps2_core_api_v2(void){
 
 int uaibrain_ps2_core_session_state_v2(void){
  try {
-  if(s_bridge_faulted.load(std::memory_order_acquire) ||
-     !s_attached.load(std::memory_order_acquire) || !g_emu_thread || !g_emu_thread->isRunning()) return 3;
+  if(s_bridge_faulted.load(std::memory_order_acquire))return 3;
+  // A completed guest with a pending native join can be released again even
+  // if its CPU thread exited just after the first join deadline.
+  if(s_release_pending.load(std::memory_order_acquire))return 4;
+  if(!s_attached.load(std::memory_order_acquire) || !g_emu_thread || !g_emu_thread->isRunning())return 3;
   // Idle is a live pre-boot session, including CPU initialization in progress.
   // Do not report a terminal failure merely because is_ready() is still false.
   return static_cast<int>(UWPHost::GetEmbeddedBootState());
@@ -413,9 +419,10 @@ int uaibrain_ps2_core_release_v2(void){
   if(g_emu_thread && g_emu_thread->isRunning() &&
      (VMManager::GetState()!=VMState::Shutdown ||
       UWPHost::GetEmbeddedBootState()==UWPHost::EmbeddedBootState::Starting)) return 0;
+  s_release_pending.store(true,std::memory_order_release);
   if(!UWPHost::Shutdown()){
-   bridge_fault("UAIBRAIN_PS2_CORE_TEARDOWN_TIMEOUT");
-   return 0; // Never grant another engine ownership of live resources.
+   OutputDebugStringA("UAIBRAIN_PS2_CORE_TEARDOWN_PENDING\n");
+   return 0; // Still owns resources; a later release may finish joining.
   }
   // CPUThreadShutdown joins save writers and GS before reporting completion.
   AraraAchievementMemory::Clear();
@@ -425,6 +432,7 @@ int uaibrain_ps2_core_release_v2(void){
   s_attached.store(false,std::memory_order_release);
   s_boot_queued.store(false,std::memory_order_release);
   s_exit_after_boot.store(false,std::memory_order_release);
+  s_release_pending.store(false,std::memory_order_release);
   return 1;
  } catch(...) {
   bridge_fault("UAIBRAIN_PS2_CORE_RELEASE_EXCEPTION");
