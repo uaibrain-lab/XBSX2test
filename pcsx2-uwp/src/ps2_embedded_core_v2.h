@@ -83,6 +83,8 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_result_v2(void);
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_adjusted_value_v2(void);
 // -1 = unavailable, 0 = running, 1 = paused.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_paused_v2(void);
+// Read the serial from ISO/CHD metadata without booting. Output capacity >= 11.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_disc_serial_v2(const char* path,char* output,unsigned capacity);
 // Packed overlay snapshot: bit 0 visible; bits 1..3 row; 4..7 slot;
 // 8..10 notice (0 none,1 working,2 success,3 failure,4 confirm,5 pausing,6 hardcore restriction);
 // 11..12 language (0 English,1 Portuguese,2 Spanish); bit 13 is the high row bit.

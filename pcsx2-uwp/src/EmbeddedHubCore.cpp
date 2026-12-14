@@ -17,6 +17,8 @@
 #include <cstring>
 #include "pcsx2/Achievements.h"
 #include "pcsx2/CDVD/CDVDcommon.h"
+#include "pcsx2/CDVD/IsoFileFormats.h"
+#include "Ps2DiscIdentity.h"
 #include "pcsx2/ImGui/ImGuiManager.h"
 #include "pcsx2/MTGS.h"
 #include "pcsx2/GS/GS.h"
@@ -540,6 +542,29 @@ int uaibrain_ps2_core_menu_result_v2(void){
 int uaibrain_ps2_core_menu_adjusted_value_v2(void){
  if(!ui_thread()||s_menu_result.load(std::memory_order_acquire)!=UAIBRAIN_PS2_MENU_SUCCEEDED)return -1;
  return s_menu_adjusted_value.exchange(-1,std::memory_order_acq_rel);
+}
+
+// Independent metadata read. Never opens a disc in the active VM.
+int uaibrain_ps2_core_disc_serial_v2(const char* path,char* output,unsigned capacity){
+ try{
+  if(!path||!*path||!output||capacity<11)return 0;
+  output[0]='\0';
+  std::unique_lock<std::mutex> guard(s_start_mutex,std::try_to_lock);
+  if(!guard.owns_lock()||s_attached.load(std::memory_order_acquire))return 0;
+  InputIsoFile iso;
+  Error error;
+  if(!iso.Open(path,&error))return 0;
+  const auto serial=AraraDisc::ReadSerial([&](std::uint64_t sector,std::array<unsigned char,2048>& block){
+   if(sector>=iso.GetBlockCount())return false;
+   std::array<unsigned char,CD_FRAMESIZE_RAW> raw{};
+   if(iso.ReadSync(raw.data(),static_cast<unsigned>(sector))<0)return false;
+   std::copy_n(raw.data()+24,block.size(),block.data());
+   return true;
+  });
+  if(serial.size()!=10)return 0;
+  std::memcpy(output,serial.c_str(),11);
+  return 1;
+ }catch(...){return 0;}
 }
 
 int uaibrain_ps2_core_menu_paused_v2(void){
