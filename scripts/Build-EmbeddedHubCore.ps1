@@ -9,6 +9,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference="Stop"
 $root=[IO.Path]::GetFullPath($Root)
+$sourceRevision=(& git -C $root rev-parse HEAD | Out-String).Trim()
+if($LASTEXITCODE -ne 0 -or $sourceRevision -notmatch '^[0-9a-f]{40}$'){throw "HUB_PS2_SOURCE_REVISION_UNKNOWN"}
+$sourceDirty=(& git -C $root status --porcelain --untracked-files=no | Out-String).Trim()
+if($LASTEXITCODE -ne 0 -or $sourceDirty){throw "HUB_PS2_SOURCE_DIRTY"}
 $project=Join-Path $root "pcsx2-uwp\pcsx2-uwp.vcxproj"
 if(!(Test-Path -LiteralPath $project)){throw "XBSX2_PROJECT_MISSING"}
 if(!(Select-String -LiteralPath $project -Pattern 'UaiBrainHubEmbedded' -Quiet)){
@@ -157,6 +161,12 @@ foreach($symbol in @(
  }
 }
 Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=16"
+$afterRevision=(& git -C $root rev-parse HEAD | Out-String).Trim()
+if($LASTEXITCODE -ne 0 -or $afterRevision -ne $sourceRevision){throw "HUB_PS2_SOURCE_CHANGED"}
+$sourceDirty=(& git -C $root status --porcelain --untracked-files=no | Out-String).Trim()
+if($LASTEXITCODE -ne 0 -or $sourceDirty){throw "HUB_PS2_SOURCE_CHANGED"}
+$provenance=@{schema=1;revision=$sourceRevision;sha256=(Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash.ToLowerInvariant()}
+[IO.File]::WriteAllText((Join-Path $runtimeOutput "PS2-Build-Provenance.json"),($provenance | ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
 # Publish the exact, validated DLL directory for the single APPX orchestrator.
 # Never guess where MSBuild wrote the DLL or copy a stale standalone binary.
 $runtimeMarker=Join-Path $output "embedded-runtime-dir.txt"
