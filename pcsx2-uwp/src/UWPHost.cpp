@@ -1000,7 +1000,10 @@ bool UWPHost::InitializeConfig()
 			int resolution = 0, vsync = -1;
 			if (jadyx_settings.GetIntValue("Graphics", "Resolution", &resolution) &&
 				resolution >= 1 && resolution <= 8)
+			{
 				s_base_settings_interface->SetFloatValue("EmuCore/GS", "upscale_multiplier", static_cast<float>(resolution));
+				s_base_settings_interface->SetBoolValue("Jadyx", "ExplicitUpscale", true);
+			}
 			if (jadyx_settings.GetIntValue("Graphics", "Vsync", &vsync) && (vsync == 0 || vsync == 1))
 				s_base_settings_interface->SetBoolValue("EmuCore/GS", "VsyncEnable", vsync != 0);
 			// Only keys exposed by the Jadyx UI are accepted. Do not load arbitrary

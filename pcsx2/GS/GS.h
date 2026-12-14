@@ -89,6 +89,8 @@ void GSSetVSyncMode(GSVSyncMode mode, bool allow_present_throttle);
 
 GSRendererType GSGetCurrentRenderer();
 bool GSIsHardwareRenderer();
+// Query on the GS thread; returns the actual clamped scale, or 1x for SW/null.
+float GSGetEffectiveUpscaleMultiplier();
 std::string GetDefaultAdapter();
 bool GSWantsExclusiveFullscreen();
 std::optional<float> GSGetHostRefreshRate();

@@ -65,6 +65,11 @@ GSRendererType GSGetCurrentRenderer()
 	return GSCurrentRenderer;
 }
 
+float GSGetEffectiveUpscaleMultiplier()
+{
+	return (GSCurrentRenderer == GSRendererType::SW || GSCurrentRenderer == GSRendererType::Null) ? 1.0f : GSConfig.UpscaleMultiplier;
+}
+
 bool GSIsHardwareRenderer()
 {
 	// Null gets flagged as hw.

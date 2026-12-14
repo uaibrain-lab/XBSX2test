@@ -335,10 +335,18 @@ int adjust_quick(int argument){
   next=levels[std::clamp(pos+direction,0,4)];
  }else if(s.kind==QuickKind::aspect || (s.kind==QuickKind::integer && s.lo==0 && s.hi<=9 && s.step==1))
   next=(std::clamp(old,s.lo,s.hi)-s.lo+direction+s.hi-s.lo+1)%(s.hi-s.lo+1)+s.lo;
- if(next==old)return UAIBRAIN_PS2_MENU_SUCCEEDED;
+ // The configured CPU value alone does not prove that the GS applied it.
+ const auto scale_is_effective=[&](int expected){
+  if(!MTGS::IsOpen())return false;
+  float applied=0.0f;
+  MTGS::RunOnGSThread([&applied](){applied=GSGetEffectiveUpscaleMultiplier();});
+  MTGS::WaitGS(false);
+  return std::abs(applied-static_cast<float>(expected))<0.01f;
+ };
+ if(next==old && (s.kind!=QuickKind::scale || scale_is_effective(next)))return UAIBRAIN_PS2_MENU_SUCCEEDED;
  std::string previous;
  bool had_value=false;
- bool previous_auto=false,previous_wide=false;
+ bool previous_auto=false,previous_wide=false,previous_explicit_scale=false;
  {
   auto lock=Host::GetSettingsLock();
   auto* base=Host::Internal::GetBaseSettingsLayer();
@@ -347,7 +355,11 @@ int adjust_quick(int argument){
   switch(s.kind){
    case QuickKind::toggle:base->SetBoolValue(s.section,s.key,next!=0);break;
    case QuickKind::percent:base->SetFloatValue(s.section,s.key,next/100.0f);break;
-   case QuickKind::scale:base->SetFloatValue(s.section,s.key,static_cast<float>(next));break;
+   case QuickKind::scale:
+    previous_explicit_scale=base->GetBoolValue("Jadyx","ExplicitUpscale",false);
+    base->SetBoolValue("Jadyx","ExplicitUpscale",true);
+    base->SetFloatValue(s.section,s.key,static_cast<float>(next));
+    break;
    case QuickKind::aspect:
     previous_auto=base->GetBoolValue("Jadyx","AutoDisplayAspect",false);
     previous_wide=base->GetBoolValue("EmuCore","EnableWideScreenPatches",false);
@@ -360,7 +372,14 @@ int adjust_quick(int argument){
   }
  }
  VMManager::ApplySettings();
- if(read_quick(id)==next){
+ if(s.kind==QuickKind::scale && next>1 && MTGS::IsOpen()){
+  MTGS::WaitGS(false);
+  if(GSGetCurrentRenderer()==GSRendererType::SW){
+   MTGS::SetSoftwareRendering(false,EmuConfig.GS.InterlaceMode);
+   MTGS::WaitGS(false);
+  }
+ }
+ if(read_quick(id)==next && (s.kind!=QuickKind::scale || scale_is_effective(next))){
   s_menu_adjusted_value.store(id*256+next,std::memory_order_release);
   return UAIBRAIN_PS2_MENU_SUCCEEDED;
  }
@@ -372,6 +391,7 @@ int adjust_quick(int argument){
   if(!base)return UAIBRAIN_PS2_MENU_FAILED;
   if(had_value)base->SetStringValue(s.section,s.key,previous.c_str());
   else base->DeleteValue(s.section,s.key);
+  if(s.kind==QuickKind::scale)base->SetBoolValue("Jadyx","ExplicitUpscale",previous_explicit_scale);
   if(s.kind==QuickKind::aspect){
    base->SetBoolValue("Jadyx","AutoDisplayAspect",previous_auto);
    base->SetBoolValue("EmuCore","EnableWideScreenPatches",previous_wide);

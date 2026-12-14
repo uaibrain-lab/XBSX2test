@@ -668,6 +668,21 @@ void VMManager::LoadCoreSettings(SettingsInterface& si)
 	if (Host::Internal::GetBaseSettingsLayer()->GetBoolValue("Jadyx", "Embedded", false)) {
 		EmuConfig.Achievements.Enabled = false;
 		EmuConfig.Achievements.HardcoreMode = false;
+		// The Hub has already merged the global and per-title profiles. A stale
+		// standalone game INI must not silently replace an explicitly chosen scale.
+		const auto* base = Host::Internal::GetBaseSettingsLayer();
+		if (base->GetBoolValue("Jadyx", "ExplicitUpscale", false))
+		{
+			const float requested = base->GetFloatValue("EmuCore/GS", "upscale_multiplier", 1.0f);
+			if (requested >= 1.0f && requested <= 8.0f)
+			{
+				EmuConfig.GS.UpscaleMultiplier = requested;
+				// Upscaling is a hardware feature. Do not inherit a hidden software
+				// or null renderer from a standalone PCSX2 profile.
+				if (requested > 1.0f && !EmuConfig.GS.UseHardwareRenderer())
+					EmuConfig.GS.Renderer = GSRendererType::Auto;
+			}
+		}
 	}
 
 	// Achievements hardcore mode disallows setting some configuration options.
