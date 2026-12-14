@@ -263,6 +263,15 @@ constexpr QuickSetting quick_settings[] = {
  {42,"EmuCore/GS","OsdShowHardwareInfo",QuickKind::toggle,0,1,1},
  {43,"EmuCore/GS","OsdShowInputs",QuickKind::toggle,0,1,1},
 };
+// Called on the CPU thread, with no settings lock held. Drain queued GS
+// updates before publishing the actual (possibly clamped) scale to the UI.
+float read_effective_scale(){
+ if(!MTGS::IsOpen())return 0.0f;
+ float applied=0.0f;
+ MTGS::RunOnGSThread([&applied](){applied=GSGetEffectiveUpscaleMultiplier();});
+ MTGS::WaitGS(false);
+ return applied;
+}
 int read_quick(int id){
  switch(id){
   case 1: return static_cast<int>(EmuConfig.SPU2.StandardVolume);
@@ -276,7 +285,10 @@ int read_quick(int id){
   case 9: return static_cast<int>(EmuConfig.EnableWideScreenPatches);
   case 10: return static_cast<int>(EmuConfig.EnableNoInterlacingPatches);
   case 11: return static_cast<int>(EmuConfig.EnableCheats);
-  case 17: return static_cast<int>(std::lround(EmuConfig.GS.UpscaleMultiplier));
+  case 17: {
+   const float applied=read_effective_scale();
+   return applied>=1.0f?static_cast<int>(std::lround(applied)):0;
+  }
   case 18: return Host::GetBaseBoolSettingValue("Jadyx","AutoDisplayAspect",false) &&
    EmuConfig.GS.AspectRatio==AspectRatioType::RAuto4_3_3_2 ? 5 : static_cast<int>(EmuConfig.GS.AspectRatio);
   case 19: return static_cast<int>(EmuConfig.GS.VsyncEnable);
@@ -336,12 +348,8 @@ int adjust_quick(int argument){
  }else if(s.kind==QuickKind::aspect || (s.kind==QuickKind::integer && s.lo==0 && s.hi<=9 && s.step==1))
   next=(std::clamp(old,s.lo,s.hi)-s.lo+direction+s.hi-s.lo+1)%(s.hi-s.lo+1)+s.lo;
  // The configured CPU value alone does not prove that the GS applied it.
- const auto scale_is_effective=[&](int expected){
-  if(!MTGS::IsOpen())return false;
-  float applied=0.0f;
-  MTGS::RunOnGSThread([&applied](){applied=GSGetEffectiveUpscaleMultiplier();});
-  MTGS::WaitGS(false);
-  return std::abs(applied-static_cast<float>(expected))<0.01f;
+ const auto scale_is_effective=[](int expected){
+  return std::abs(read_effective_scale()-static_cast<float>(expected))<0.01f;
  };
  if(next==old && (s.kind!=QuickKind::scale || scale_is_effective(next)))return UAIBRAIN_PS2_MENU_SUCCEEDED;
  std::string previous;
@@ -379,7 +387,7 @@ int adjust_quick(int argument){
    MTGS::WaitGS(false);
   }
  }
- if(read_quick(id)==next && (s.kind!=QuickKind::scale || scale_is_effective(next))){
+ if((s.kind==QuickKind::scale ? scale_is_effective(next)&&std::abs(EmuConfig.GS.UpscaleMultiplier-static_cast<float>(next))<0.01f : read_quick(id)==next)){
   s_menu_adjusted_value.store(id*256+next,std::memory_order_release);
   return UAIBRAIN_PS2_MENU_SUCCEEDED;
  }
