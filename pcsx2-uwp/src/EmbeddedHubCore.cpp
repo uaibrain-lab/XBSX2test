@@ -701,7 +701,7 @@ using Catalogue=std::vector<std::pair<std::string,std::string>>;
 bool decode_catalogue_token(const char* token,std::string& value){
  value.clear();if(!token)return false;
  const std::string_view t(token);
- if(t=="default")return true;
+ if(t.empty()||t=="default")return true;
  if(t.empty()||t.size()>4096||t.size()%2)return false;
  const auto digit=[](char c)->int{return c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;};
  for(size_t i=0;i<t.size();i+=2){
@@ -801,8 +801,9 @@ int uaibrain_ps2_core_usb_options_v2(int type,int subtype,const char* setting_na
    if(std::string_view(setting.name)!=setting_name)continue;
    if(setting.type!=SettingInfo::Type::StringList||!setting.get_options)return -2;
    auto values=setting.get_options();
-   if(std::none_of(values.begin(),values.end(),[](const auto& v){return v.first.empty();}))
-    values.insert(values.begin(),{"","Default"});
+   // Do not fabricate a default endpoint when the device has its own sentinel.
+   if(const auto* fallback=setting.default_value;fallback&&std::none_of(values.begin(),values.end(),[&](const auto& v){return v.first==fallback;}))
+    values.insert(values.begin(),{fallback,"Default"});
    return publish_catalogue(std::move(values),index,token,tc,label,lc);
   }
   return -2;
