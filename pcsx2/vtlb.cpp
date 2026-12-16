@@ -1373,6 +1373,10 @@ void vtlb_Alloc_Ppmap()
 
 void vtlb_Core_Free()
 {
+#ifdef _WIN32
+	// Nothing of the guest is mapped from here on; the next session installs it again.
+	PageFaultHandler::Uninstall();
+#endif
 	vtlbdata.vmap = nullptr;
 	vtlbdata.ppmap = nullptr;
 

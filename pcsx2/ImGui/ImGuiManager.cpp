@@ -1093,22 +1093,22 @@ static void DrawEmbeddedMenu()
 		tr("Load state", "Carregar estado", "Cargar estado"), tr("Reset game", "Reiniciar jogo", "Reiniciar juego"),
 		tr("Change disc", "Trocar disco", "Cambiar disco"), tr("Save and exit", "Salvar e sair", "Guardar y salir"),
 		tr("Exit without state", "Sair sem salvar estado", "Salir sin guardar estado"),
-		tr("Speed limiter", "Limite de velocidade", "Limite de velocidad"),
+		tr("Speed limiter", "Limite de velocidade", "Límite de velocidad"),
 		tr("Switch renderer", "Trocar renderizador", "Cambiar renderizador"),
 		tr("Swap memory cards", "Inverter memory cards", "Intercambiar tarjetas"),
 		tr("Load backup", "Carregar backup", "Cargar copia"),
 		tr("Graphics and audio", "Gráficos e áudio", "Gráficos y audio"),
 		tr("Eject disc", "Ejetar disco", "Expulsar disco"),
 		tr("Game properties", "Propriedades do jogo", "Propiedades del juego"),
-		tr("Achievements", "Conquistas", "Logros"), tr("Leaderboards", "Classificacoes", "Clasificaciones")
+		tr("Achievements", "Conquistas", "Logros"), tr("Leaderboards", "Classificações", "Clasificaciones")
 	};
 	const unsigned groups[6][6] = {{0,1,11,13,3,5},{1,2,10,9},{11,1,2,7,8},{13},{3,4,12},{5,6}};
 	const unsigned lengths[] = {6,4,5,1,3,2};
 	const char* categories[] = {labels[0], tr("Saves", "Salvamentos", "Guardados"),
-		tr("Settings", "Configurações", "Configuración"), tr("Game information", "Informacoes do jogo", "Informacion del juego"),
+		tr("Settings", "Configurações", "Configuración"), tr("Game information", "Informações do jogo", "Información del juego"),
 		tr("System", "Sistema", "Sistema"), tr("Exit", "Sair", "Salir")};
 	const char* notices[] = {"", tr("Working...", "Aguarde...", "Procesando..."),
-		tr("Completed", "Concluido", "Completado"), tr("Action unavailable or failed", "Acao indisponivel ou falhou", "Accion no disponible o fallida"),
+		tr("Completed", "Concluído", "Completado"), tr("Action unavailable or failed", "Ação indisponível ou falhou", "Acción no disponible o fallida"),
 		tr("Press A again to confirm", "Pressione A novamente para confirmar", "Pulsa A otra vez para confirmar"),
 		tr("Pausing...", "Pausando...", "Pausando..."),
 		tr("Saved for this game", "Salvo para este jogo", "Guardado para este juego"),
@@ -1251,6 +1251,13 @@ static void DrawEmbeddedMenu()
 			const float row_y = 112.0f + i * 60.0f;
 			row(row_y,id==selected);
 			const char* label=category==0?categories[i]:labels[id];
+			// What each group holds, so saving a state or resetting is found without opening them all.
+			const char* contents[]={"",tr("States, backup, memory cards","Estados, backup, memory cards","Estados, copia, tarjetas"),
+				tr("Graphics, audio, speed","Gráficos, áudio, velocidade","Gráficos, audio, velocidad"),
+				tr("Name, serial, version","Nome, serial, versão","Nombre, serial, versión"),
+				tr("Reset, change or eject disc","Reiniciar, trocar ou ejetar disco","Reiniciar, cambiar o expulsar disco"),
+				tr("With or without a state","Com ou sem salvar estado","Con o sin guardar estado")};
+			if(category==0)text(326,row_y+14,contents[i],18,IM_COL32(173,184,198,255));
 			if(category==2){
 				if(id==11)label=tr("Graphics","Gráficos","Gráficos");
 				else if(id==1)label=tr("Audio and emulation","Áudio e emulação","Audio y emulación");
@@ -1267,8 +1274,8 @@ static void DrawEmbeddedMenu()
 		}
 	}
 	text(28, 478, notices[notice], 17, IM_COL32(220, 225, 235, 255));
-	if(quick&&((snapshot>>17)&3u)==1)
-		text(28, 505,tr("Y Save graphics for this game","Y Salvar gráficos para este jogo","Y Guardar gráficos para este juego"),16,IM_COL32(139,216,232,255));
+	if(quick)
+		text(28, 505,tr("Changes are kept for this game","As mudanças ficam salvas para este jogo","Los cambios quedan guardados para este juego"),16,IM_COL32(139,216,232,255));
 	draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
 	text(28, 537, quick?tr("LB/RB Tabs    Left/Right Adjust    B Back","LB/RB Abas    Esquerda/Direita Ajustar    B Voltar","LB/RB Pestañas    Izq./Der. Ajustar    B Volver"):
 		tr("A Select    B Back    D-pad Navigate","A Selecionar    B Voltar    Direcional Navegar","A Seleccionar    B Volver    Cruceta Navegar"),17,IM_COL32(173,184,198,255));

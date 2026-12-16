@@ -306,7 +306,7 @@ namespace PageFaultHandler
 
 	static std::recursive_mutex s_exception_handler_mutex;
 	static bool s_in_exception_handler = false;
-	static bool s_installed = false;
+	static PVOID s_installed_handler = nullptr;
 } // namespace PageFaultHandler
 
 LONG PageFaultHandler::ExceptionHandler(PEXCEPTION_POINTERS exi)
@@ -345,7 +345,7 @@ LONG PageFaultHandler::ExceptionHandler(PEXCEPTION_POINTERS exi)
 bool PageFaultHandler::Install(Error* error)
 {
 	std::unique_lock lock(s_exception_handler_mutex);
-	pxAssertRel(!s_installed, "Page fault handler has already been installed.");
+	pxAssertRel(!s_installed_handler, "Page fault handler has already been installed.");
 
 	PVOID handle = AddVectoredExceptionHandler(1, ExceptionHandler);
 	if (!handle)
@@ -354,8 +354,15 @@ bool PageFaultHandler::Install(Error* error)
 		return false;
 	}
 
-	s_installed = true;
+	s_installed_handler = handle;
 	return true;
+}
+
+void PageFaultHandler::Uninstall()
+{
+	std::unique_lock lock(s_exception_handler_mutex);
+	if (s_installed_handler && RemoveVectoredExceptionHandler(s_installed_handler))
+		s_installed_handler = nullptr;
 }
 
 bool PageFaultHandler::InstallSecondaryThread() { return true; }

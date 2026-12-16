@@ -133,6 +133,10 @@ namespace PageFaultHandler
 
 	HandlerResult HandlePageFault(void* exception_pc, void* fault_address, bool is_write);
 	bool Install(Error* error = nullptr);
+#ifdef _WIN32
+	// The embedded engine is released and started again in one process.
+	void Uninstall();
+#endif
 	bool InstallSecondaryThread();
 } // namespace PageFaultHandler
 

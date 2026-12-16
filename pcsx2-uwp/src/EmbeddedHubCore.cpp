@@ -388,7 +388,8 @@ int adjust_quick(int argument){
   }
  }
  if((s.kind==QuickKind::scale ? scale_is_effective(next)&&std::abs(EmuConfig.GS.UpscaleMultiplier-static_cast<float>(next))<0.01f : read_quick(id)==next)){
-  s_menu_adjusted_value.store(id*256+next,std::memory_order_release);
+  // A speed above 255% has no place in this code and is for the session only.
+  s_menu_adjusted_value.store(next<256?id*256+next:-1,std::memory_order_release);
   return UAIBRAIN_PS2_MENU_SUCCEEDED;
  }
  // Per-game settings and game fixes retain precedence.

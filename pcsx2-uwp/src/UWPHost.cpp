@@ -939,6 +939,12 @@ bool UWPHost::InitializeConfig()
 	CrashHandler::SetWriteDirectory(EmuFolders::DataRoot);
 
 	// Load main settings ini
+	// A second embedded session finds the first one's layers, which are about to be destroyed.
+	{
+		auto lock = Host::GetSettingsLock();
+		Host::Internal::SetBaseSettingsLayer(nullptr);
+		Host::Internal::SetSecretsSettingsLayer(nullptr);
+	}
 	std::string path(Path::Combine(EmuFolders::Settings, "PCSX2.ini"));
 	const bool settings_exists = FileSystem::FileExists(path.c_str());
 	Console.WriteLn("Loading config from %s.", path.c_str());
@@ -987,6 +993,8 @@ bool UWPHost::InitializeConfig()
 		// Runtime-only marker for the GS compositor; never written to PCSX2.ini.
 		s_jadyx_settings_overlay = true;
 		s_base_settings_interface->SetBoolValue("Jadyx", "Embedded", true);
+		// Arara draws the only menu (Menu + View). L3 + R3 belong to the game.
+		s_base_settings_interface->DeleteValue("Hotkeys", "OpenPauseMenu");
 		// Arara owns local achievements. Never enable native RA account modes in the embedded session.
 		s_base_settings_interface->SetBoolValue("Achievements","Enabled",false);
 		s_base_settings_interface->SetBoolValue("Achievements","ChallengeMode",false);
