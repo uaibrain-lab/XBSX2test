@@ -779,6 +779,15 @@ int uaibrain_ps2_core_menu_image_v1(const uint8_t* rgba,uint32_t width,uint32_t 
  } catch(...) {return 0;}
 }
 
+int uaibrain_ps2_core_menu_present_v1(void){
+ try {
+  if(!ui_thread() || !ready())return 0;
+  return g_emu_thread->queueEmbeddedCommand([](){
+   if(VMManager::GetState()==VMState::Paused && MTGS::IsOpen())MTGS::PresentCurrentFrame();
+  })?1:0;
+ } catch(...) {return 0;}
+}
+
 int uaibrain_ps2_core_menu_values_v1(int* output,uint32_t capacity){
  try {
   if(!output)return 0;

@@ -1036,7 +1036,12 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 
 		const ImVec2 text_size(
 			font->CalcTextSizeA(font_size, max_width, max_width, msg.text.c_str(), msg.text.c_str() + msg.text.length()));
+#ifdef WINRT_XBOX
+		// As wide as the app's other notices, whatever it says.
+		const ImVec2 size(std::max(text_size.x + padding * 2.0f, std::ceil(320.0f * scale)), text_size.y + padding * 2.0f);
+#else
 		const ImVec2 size(text_size.x + padding * 2.0f, text_size.y + padding * 2.0f);
+#endif
 
 		// For bottom positions, adjust actual_y to try to account for message height
 		float final_y = actual_y;
@@ -1078,33 +1083,63 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 
 #ifdef WINRT_XBOX
 // The pause menu as the host drew it, with the same design as the rest of the app. GS thread only.
+// It fades in over the stopped game, and out over the game already running again.
 static std::unique_ptr<GSTexture> s_embedded_menu_image;
-
-void ImGuiManager::SetEmbeddedMenuImage(u32 width, u32 height, const std::vector<u32>& pixels)
-{
-	if (s_embedded_menu_image && (!width || s_embedded_menu_image->GetWidth() != static_cast<int>(width) ||
-									 s_embedded_menu_image->GetHeight() != static_cast<int>(height)))
-		g_gs_device->Recycle(s_embedded_menu_image.release());
-	if (!width || !height || pixels.size() != static_cast<size_t>(width) * height)
-		return;
-	if (!s_embedded_menu_image)
-		s_embedded_menu_image.reset(g_gs_device->CreateTexture(width, height, 1, GSTexture::Format::Color));
-	if (s_embedded_menu_image &&
-		!s_embedded_menu_image->Update(GSVector4i(0, 0, width, height), pixels.data(), sizeof(u32) * width))
-		g_gs_device->Recycle(s_embedded_menu_image.release());
-}
+static Common::Timer::Value s_embedded_menu_changed = 0;
+static bool s_embedded_menu_leaving = false;
+static constexpr float EMBEDDED_MENU_FADE_IN = 0.16f;
+static constexpr float EMBEDDED_MENU_FADE_OUT = 0.12f;
 
 static void DestroyEmbeddedMenuImage()
 {
 	if (s_embedded_menu_image)
 		g_gs_device->Recycle(s_embedded_menu_image.release());
+	s_embedded_menu_leaving = false;
+}
+
+void ImGuiManager::SetEmbeddedMenuImage(u32 width, u32 height, const std::vector<u32>& pixels)
+{
+	if (!width || !height || pixels.size() != static_cast<size_t>(width) * height)
+	{
+		if (s_embedded_menu_image && !s_embedded_menu_leaving)
+		{
+			s_embedded_menu_leaving = true;
+			s_embedded_menu_changed = Common::Timer::GetCurrentValue();
+		}
+		return;
+	}
+
+	const bool opening = !s_embedded_menu_image || s_embedded_menu_leaving;
+	if (s_embedded_menu_image && (s_embedded_menu_image->GetWidth() != static_cast<int>(width) ||
+									 s_embedded_menu_image->GetHeight() != static_cast<int>(height)))
+		g_gs_device->Recycle(s_embedded_menu_image.release());
+	if (!s_embedded_menu_image)
+		s_embedded_menu_image.reset(g_gs_device->CreateTexture(width, height, 1, GSTexture::Format::Color));
+	if (s_embedded_menu_image &&
+		!s_embedded_menu_image->Update(GSVector4i(0, 0, width, height), pixels.data(), sizeof(u32) * width))
+		g_gs_device->Recycle(s_embedded_menu_image.release());
+	s_embedded_menu_leaving = false;
+	if (opening)
+		s_embedded_menu_changed = Common::Timer::GetCurrentValue();
 }
 
 static void DrawEmbeddedMenu()
 {
-	if (s_embedded_menu_image)
-		ImGui::GetForegroundDrawList()->AddImage(reinterpret_cast<ImTextureID>(s_embedded_menu_image->GetNativeHandle()),
-			ImVec2(0.0f, 0.0f), ImGui::GetIO().DisplaySize);
+	if (!s_embedded_menu_image)
+		return;
+	const float passed = static_cast<float>(
+		Common::Timer::ConvertValueToSeconds(Common::Timer::GetCurrentValue() - s_embedded_menu_changed));
+	const float way = std::clamp(passed / (s_embedded_menu_leaving ? EMBEDDED_MENU_FADE_OUT : EMBEDDED_MENU_FADE_IN), 0.0f, 1.0f);
+	if (s_embedded_menu_leaving && way >= 1.0f)
+	{
+		DestroyEmbeddedMenuImage();
+		return;
+	}
+	// Quick at first, settling at the end.
+	const float shown = s_embedded_menu_leaving ? 1.0f - way : 1.0f - (1.0f - way) * (1.0f - way);
+	ImGui::GetForegroundDrawList()->AddImage(reinterpret_cast<ImTextureID>(s_embedded_menu_image->GetNativeHandle()),
+		ImVec2(0.0f, 0.0f), ImGui::GetIO().DisplaySize, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+		IM_COL32(255, 255, 255, static_cast<int>(shown * 255.0f + 0.5f)));
 }
 #endif
 

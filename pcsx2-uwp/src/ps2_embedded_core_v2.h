@@ -95,6 +95,9 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_exit_save_v2(int save_state);
 // The pause menu is drawn by the host: the engine gives it the data below and shows its picture over the
 // whole output. RGBA, top row first; 0x0 removes it. At most 4096 a side.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_image_v1(const uint8_t* rgba, uint32_t width, uint32_t height);
+// Shows the stopped picture again. The menu fades in over about 160 ms, and while the game is stopped
+// nothing else asks for the frames in between.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_present_v1(void);
 // Current values of the quick settings, by id (bank * 16 + row: 0 general, 1 graphics, 2 OSD). Returns how many.
 // ADJUST_SETTING argument = id * 2 + direction.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_values_v1(int* output, uint32_t capacity);
