@@ -224,6 +224,8 @@ static bool OpenGSRenderer(GSRendererType renderer, u8* basemem)
 	{
 		GSClampUpscaleMultiplier(GSConfig);
 		g_gs_renderer = std::make_unique<GSRendererHW>();
+		// The disc was identified before the renderer existed, or the device is a new one.
+		g_gs_device->GameChanged(VMManager::GetDiscSerial());
 	}
 	else
 	{
@@ -533,7 +535,10 @@ void GSThrottlePresentation()
 void GSGameChanged()
 {
 	if (GSIsHardwareRenderer())
+	{
 		GSTextureReplacements::GameChanged();
+		g_gs_device->GameChanged(VMManager::GetDiscSerial());
+	}
 
 	if (!VMManager::HasValidVM() && GSCapture::IsCapturing())
 		GSCapture::EndCapture();

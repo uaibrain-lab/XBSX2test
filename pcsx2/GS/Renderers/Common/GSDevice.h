@@ -1607,6 +1607,9 @@ public:
 	/// Changes vsync mode for this display.
 	virtual void SetVSyncMode(GSVSyncMode mode, bool allow_present_throttle) = 0;
 
+	/// A disc is about to run. What the device keeps per game can be made ready.
+	virtual void GameChanged(const std::string& serial) {}
+
 	/// Returns a string of information about the graphics driver being used.
 	virtual std::string GetDriverInfo() const = 0;
 

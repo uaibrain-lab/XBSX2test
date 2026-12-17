@@ -54,6 +54,9 @@ public:
 		return GetShaderBlob(EntryType::ComputeShader, shader_code, macros, entry_point);
 	}
 
+	/// True when asking for it compiles nothing.
+	bool HasShader(EntryType type, std::string_view shader_code, const D3D_SHADER_MACRO* macros, const char* entry_point) const;
+
 	ComPtr<ID3DBlob> GetShaderBlob(EntryType type, std::string_view shader_code,
 		const D3D_SHADER_MACRO* macros = nullptr, const char* entry_point = "main");
 

@@ -13,6 +13,12 @@
 
 #include <array>
 #include <dxgi1_5.h>
+#include <thread>
+#include <mutex>
+#include <condition_variable>
+#include <unordered_set>
+#include <deque>
+#include <cstdio>
 #include <unordered_map>
 
 namespace D3D12MA
@@ -429,6 +435,32 @@ private:
 		m_tfx_pixel_shaders;
 	std::unordered_map<PipelineSelector, ComPtr<ID3D12PipelineState>, PipelineSelectorHash> m_tfx_pipelines;
 
+	// The pipelines a game has used are noted in a file and built by low priority threads the next time it
+	// starts, instead of in the middle of the first scene that needs each of them.
+	struct WarmPipeline
+	{
+		enum class State { Queued, Building, Done } state = State::Queued;
+		ComPtr<ID3DBlob> vs, ps;
+		ComPtr<ID3D12PipelineState> pipeline;
+	};
+	std::unordered_map<PipelineSelector, WarmPipeline, PipelineSelectorHash> m_warm_pipelines;
+	std::deque<PipelineSelector> m_warm_queue;
+	std::mutex m_warm_mutex;
+	std::condition_variable m_warm_cv;
+	std::vector<std::thread> m_warm_threads;
+	bool m_warm_stop = false;
+	// GS thread only.
+	std::string m_warm_serial;
+	std::FILE* m_warm_file = nullptr;
+	std::unordered_set<PipelineSelector, PipelineSelectorHash> m_warm_noted;
+	u32 m_warm_unflushed = 0;
+
+	void StartWarmPipelines(const std::string& serial);
+	void StopWarmPipelines();
+	void WarmPipelineWorker();
+	ComPtr<ID3D12PipelineState> TakeWarmPipeline(const PipelineSelector& p);
+	void NotePipeline(const PipelineSelector& p);
+
 	ComPtr<ID3D12RootSignature> m_cas_root_signature;
 	ComPtr<ID3D12PipelineState> m_cas_upscale_pipeline;
 	ComPtr<ID3D12PipelineState> m_cas_sharpen_pipeline;
@@ -467,9 +499,12 @@ private:
 	bool GetTextureGroupDescriptors(
 		D3D12DescriptorHandle* gpu_handle, const D3D12DescriptorHandle* cpu_handles, u32 count);
 
-	const ID3DBlob* GetTFXVertexShader(GSHWDrawConfig::VSSelector sel);
-	const ID3DBlob* GetTFXPixelShader(const GSHWDrawConfig::PSSelector& sel);
+	const ID3DBlob* GetTFXVertexShader(GSHWDrawConfig::VSSelector sel, bool cached_only = false);
+	const ID3DBlob* GetTFXPixelShader(const GSHWDrawConfig::PSSelector& sel, bool cached_only = false);
 	ComPtr<ID3D12PipelineState> CreateTFXPipeline(const PipelineSelector& p);
+	/// Any thread. The Xbox driver keeps no pipeline between sessions, so each one is built again on first use.
+	ComPtr<ID3D12PipelineState> BuildTFXPipeline(
+		const PipelineSelector& p, const ID3DBlob* vs, const ID3DBlob* ps, D3D12ShaderCache* cache) const;
 	const ID3D12PipelineState* GetTFXPipeline(const PipelineSelector& p);
 
 	ComPtr<ID3DBlob> GetUtilityVertexShader(const std::string& source, const char* entry_point);
@@ -518,6 +553,7 @@ public:
 	void DestroySurface() override;
 	std::string GetDriverInfo() const override;
 
+	void GameChanged(const std::string& serial) override;
 	void SetVSyncMode(GSVSyncMode mode, bool allow_present_throttle) override;
 
 	PresentResult BeginPresent(bool frame_skip) override;

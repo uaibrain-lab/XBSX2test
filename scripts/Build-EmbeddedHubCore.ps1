@@ -3,7 +3,8 @@
 [CmdletBinding()]
 param(
  [string]$Root=(Split-Path -Parent $PSScriptRoot),
- [ValidateSet("Release","Debug")][string]$Configuration="Release",
+ # The same as the published XBSX2: every Xbox Series has AVX2, and the GS is faster built for it.
+ [ValidateSet("Release AVX2","Release","Debug")][string]$Configuration="Release AVX2",
  [string]$OutputDir=""
 )
 Set-StrictMode -Version Latest

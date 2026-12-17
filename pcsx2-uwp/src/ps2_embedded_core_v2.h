@@ -27,7 +27,7 @@ typedef struct UaiBrainPs2CoreApiV2 {
  UaiBrainPs2BootResultV2 (*boot_disc)(
   const wchar_t* absolute_game_path,
   const wchar_t* writable_save_root,
-  int request_auto_resume);
+  int request_auto_resume); // 1 the state saved on exit, 2 the automatic one
  // Called on UI thread periodically; never pumps the CoreDispatcher itself.
  void (*poll_ui)(void);
  // Returns 1 when an active VM exists, 0 when stopped, -1 on error.
@@ -66,7 +66,8 @@ typedef enum UaiBrainPs2MenuCommandV2 {
  UAIBRAIN_PS2_MENU_LOAD_BACKUP=10,
  UAIBRAIN_PS2_MENU_ADJUST_SETTING=11, // slot = quick row * 2 + direction (0 left, 1 right)
  UAIBRAIN_PS2_MENU_EJECT_DISC=12,
- UAIBRAIN_PS2_MENU_LIST_STATES=13 // LOAD_SLOT also accepts slot 0: the state saved on exit
+ UAIBRAIN_PS2_MENU_LIST_STATES=13, // LOAD_SLOT also accepts 0, the state saved on exit, and 11, the automatic one
+ UAIBRAIN_PS2_MENU_AUTO_SAVE=14 // to a file of its own, also while running; slot 1: only if it costs the game no frame
 } UaiBrainPs2MenuCommandV2;
 typedef enum UaiBrainPs2MenuResultV2 {
  UAIBRAIN_PS2_MENU_IDLE=0,
@@ -102,7 +103,7 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_details_v1(char* output, uint
 // Picture of the paused game. Null output only tells the size; capacity in bytes.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_frame_v1(uint32_t* width, uint32_t* height, uint8_t* rgba, uint32_t capacity);
 // Save states, as of the last UAIBRAIN_PS2_MENU_LIST_STATES or SAVE_SLOT: 0 the one saved on exit, 1..10 the
-// slots, 11..20 the previous version of each. 1 = exists. modified: seconds since 1970. Size 0x0 = no picture.
+// slots, 11..20 the previous version of each, 21 the automatic one. 1 = exists. modified: seconds since 1970. Size 0x0 = no picture.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_state_v1(uint32_t index, int64_t* modified, uint32_t* width, uint32_t* height,
                                                             uint8_t* rgba, uint32_t capacity);
 // Same pending/result protocol, VM paused. Connects the DualShock 2 of port 1 or 2 and gives it

@@ -13,7 +13,9 @@
 #include "pcsx2/Host/AudioStream.h"
 #include "pcsx2/USB/USB.h"
 #include "pcsx2/USB/deviceproxy.h"
+#include "common/Console.h"
 #include "common/StringUtil.h"
+#include "common/Timer.h"
 #include <cstring>
 #include "pcsx2/Achievements.h"
 #include "pcsx2/CDVD/CDVDcommon.h"
@@ -45,6 +47,8 @@
 #include <string>
 #include <memory>
 #include <mutex>
+#include <string_view>
+#include <thread>
 
 namespace {
 std::atomic<bool> s_attached{false};
@@ -62,11 +66,15 @@ std::vector<int> s_menu_values;
 std::vector<std::string> s_menu_details;
 std::string s_menu_error;
 MenuPicture s_menu_frame;
-std::array<MenuState,21> s_menu_states;
+std::array<MenuState,22> s_menu_states;
+// The first automatic save of a session sets the previous one aside: that is the one worth loading after a
+// failure, and opening the menu to load it must not be what replaces it.
+std::atomic<bool> s_auto_saved{false};
 void forget_menu_data(){
  std::lock_guard lock(s_menu_data_mutex);
  s_menu_values.clear();s_menu_details.clear();s_menu_error.clear();
  s_menu_frame={};s_menu_states={};
+ s_auto_saved.store(false,std::memory_order_relaxed);
 }
 void set_menu_error(std::string reason){
  std::lock_guard lock(s_menu_data_mutex);
@@ -79,13 +87,57 @@ void capture_menu_frame(){
  std::lock_guard lock(s_menu_data_mutex);
  s_menu_frame=std::move(frame);
 }
+// Beside the one saved on exit: "SERIAL (CRC).resume.p2s" and "SERIAL (CRC).auto.p2s".
+std::string auto_state_path(std::string resume){
+ constexpr std::string_view tail=".resume.p2s";
+ if(!resume.ends_with(tail))return {};
+ resume.resize(resume.size()-tail.size());
+ return resume+".auto.p2s";
+}
+std::string auto_state_to_load(std::string resume){
+ std::string path=auto_state_path(std::move(resume));
+ if(!path.empty() && s_auto_saved.load(std::memory_order_relaxed))path+=".backup";
+ return path;
+}
+// What the last automatic save held the game for. Unknown until the first one, made with the menu open.
+std::atomic<float> s_auto_save_ms{-1.0f};
+int auto_save(bool only_if_cheap){
+ const auto state=VMManager::GetState();
+ if(state!=VMState::Paused && state!=VMState::Running)return UAIBRAIN_PS2_MENU_FAILED;
+ const float known=s_auto_save_ms.load(std::memory_order_relaxed);
+ if(only_if_cheap && (known<0.0f || known>12.0f)){
+  set_menu_error("skipped");
+  return UAIBRAIN_PS2_MENU_FAILED;
+ }
+ const std::string path=auto_state_path(VMManager::GetSaveStateFileName(
+  VMManager::GetDiscSerial().c_str(),VMManager::GetDiscCRC(),-1));
+ if(path.empty())return UAIBRAIN_PS2_MENU_FAILED;
+ set_menu_error({});
+ VMManager::WaitForSaveStateFlush();
+ bool failed=false;
+ const Common::Timer timer;
+ // Compressed and written by another thread, as the one on exit. Errors there only reach the log.
+ const auto cpu=std::this_thread::get_id();
+ VMManager::SaveState(path.c_str(),true,!s_auto_saved.load(std::memory_order_relaxed),[&failed,cpu](const std::string& reason){
+  if(std::this_thread::get_id()==cpu){failed=true;set_menu_error(reason);}
+  else Console.Error("Automatic state: "+reason);
+ });
+ const float ms=static_cast<float>(timer.GetTimeMilliseconds());
+ if(!failed){
+  s_auto_save_ms.store(ms,std::memory_order_relaxed);
+  s_auto_saved.store(true,std::memory_order_relaxed);
+ }
+ Console.WriteLn(fmt::format("Automatic state: {}, held the game for {:.1f} ms",failed?"not saved":"saved",ms));
+ return failed?UAIBRAIN_PS2_MENU_FAILED:UAIBRAIN_PS2_MENU_SUCCEEDED;
+}
 bool list_states(){
  if(!VMManager::HasValidVM())return false;
  const std::string serial=VMManager::GetDiscSerial();
  const u32 crc=VMManager::GetDiscCRC();
- std::array<MenuState,21> states;
+ std::array<MenuState,22> states;
  for(u32 i=0;i<states.size();++i){
-  const std::string path=VMManager::GetSaveStateFileName(serial.c_str(),crc,i==0?-1:static_cast<s32>(i>10?i-10:i),i>10);
+  const std::string path=i==21?auto_state_to_load(VMManager::GetSaveStateFileName(serial.c_str(),crc,-1)):
+   VMManager::GetSaveStateFileName(serial.c_str(),crc,i==0?-1:static_cast<s32>(i>10?i-10:i),i>10);
   FILESYSTEM_STAT_DATA sd;
   if(path.empty() || !FileSystem::StatFile(path.c_str(),&sd))continue;
   auto& state=states[i];
@@ -213,7 +265,8 @@ UaiBrainPs2BootResultV2 boot_disc(const wchar_t* game,
  params.filename=game_file;
  params.fullscreen=true;
  if(auto_resume) {
-  const std::string state=VMManager::GetSaveStateFileName(game_file.c_str(),-1);
+  std::string state=VMManager::GetSaveStateFileName(game_file.c_str(),-1);
+  if(auto_resume==2)state=auto_state_path(std::move(state));
   if(!state.empty() && FileSystem::FileExists(state.c_str()))
    params.save_state=state;
  }
@@ -555,11 +608,11 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
  try {
   if(!ui_thread())return 0;
   if(command==UAIBRAIN_PS2_MENU_CHANGE_DISC || command<UAIBRAIN_PS2_MENU_PAUSE ||
-     command>UAIBRAIN_PS2_MENU_LIST_STATES)return 0;
+     command>UAIBRAIN_PS2_MENU_AUTO_SAVE)return 0;
   if(command==UAIBRAIN_PS2_MENU_ADJUST_SETTING && (slot<0 || slot>=96))return 0;
   if((command==UAIBRAIN_PS2_MENU_SAVE_SLOT || command==UAIBRAIN_PS2_MENU_LOAD_SLOT ||
       command==UAIBRAIN_PS2_MENU_LOAD_BACKUP) &&
-     (slot<(command==UAIBRAIN_PS2_MENU_LOAD_SLOT?0:1)||slot>10))return 0;
+     (slot<(command==UAIBRAIN_PS2_MENU_LOAD_SLOT?0:1)||slot>(command==UAIBRAIN_PS2_MENU_LOAD_SLOT?11:10)))return 0;
   return submit_menu([command,slot]()->int{
    const auto state=VMManager::GetState();
    if(command==UAIBRAIN_PS2_MENU_PAUSE || command==UAIBRAIN_PS2_MENU_RESUME){
@@ -570,6 +623,7 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
     return VMManager::GetState()==(pause?VMState::Paused:VMState::Running)
       ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
    }
+   if(command==UAIBRAIN_PS2_MENU_AUTO_SAVE)return auto_save(slot==1);
    if(state!=VMState::Paused)return UAIBRAIN_PS2_MENU_FAILED;
    switch(command){
     case UAIBRAIN_PS2_MENU_SAVE_SLOT:{
@@ -589,6 +643,17 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
 
      VMManager::WaitForSaveStateFlush();
      Error error;
+     if(slot==11){
+      const std::string path=auto_state_to_load(VMManager::GetSaveStateFileName(
+       VMManager::GetDiscSerial().c_str(),VMManager::GetDiscCRC(),-1));
+      if(path.empty() || !FileSystem::FileExists(path.c_str())){
+       set_menu_error({});
+       return UAIBRAIN_PS2_MENU_FAILED;
+      }
+      const bool loaded=VMManager::LoadState(path.c_str(),&error);
+      set_menu_error(loaded?std::string():error.GetDescription());
+      return loaded?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+     }
      // The native name for a negative slot is the state saved on exit.
      const bool loaded=VMManager::LoadStateFromSlot(slot?slot:-1,command==UAIBRAIN_PS2_MENU_LOAD_BACKUP,&error);
      set_menu_error(loaded?std::string():error.GetDescription());

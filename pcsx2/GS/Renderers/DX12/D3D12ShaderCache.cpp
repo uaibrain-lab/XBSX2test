@@ -393,6 +393,12 @@ D3D12ShaderCache::CacheIndexKey D3D12ShaderCache::GetPipelineCacheKey(const D3D1
 	return CacheIndexKey{h.low, h.high, 0, 0, 0, 0, length, EntryType::ComputePipeline};
 }
 
+bool D3D12ShaderCache::HasShader(
+	EntryType type, std::string_view shader_code, const D3D_SHADER_MACRO* macros, const char* entry_point) const
+{
+	return m_shader_index.find(GetShaderCacheKey(type, shader_code, macros, entry_point)) != m_shader_index.end();
+}
+
 D3D12ShaderCache::ComPtr<ID3DBlob> D3D12ShaderCache::GetShaderBlob(EntryType type, std::string_view shader_code,
 	const D3D_SHADER_MACRO* macros /* = nullptr */, const char* entry_point /* = "main" */)
 {

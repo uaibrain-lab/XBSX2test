@@ -23,6 +23,8 @@ namespace UWPHost { bool AttachXamlSwapChain(IDXGISwapChain1* chain); }
 #include "common/StringUtil.h"
 #include "common/FileSystem.h"
 #include "common/Path.h"
+#include "common/Threading.h"
+#include "common/Timer.h"
 
 #include "D3D12MemAlloc.h"
 #include "imgui.h"
@@ -3195,6 +3197,8 @@ bool GSDevice12::CompilePostProcessingPipelines()
 
 void GSDevice12::DestroyResources()
 {
+	StopWarmPipelines();
+
 	m_convert_vs.reset();
 
 	m_cas_sharpen_pipeline.reset();
@@ -3266,7 +3270,7 @@ void GSDevice12::DestroyResources()
 	m_device.reset();
 }
 
-const ID3DBlob* GSDevice12::GetTFXVertexShader(GSHWDrawConfig::VSSelector sel)
+const ID3DBlob* GSDevice12::GetTFXVertexShader(GSHWDrawConfig::VSSelector sel, bool cached_only)
 {
 	auto it = m_tfx_vertex_shaders.find(sel.key);
 	if (it != m_tfx_vertex_shaders.end())
@@ -3280,12 +3284,14 @@ const ID3DBlob* GSDevice12::GetTFXVertexShader(GSHWDrawConfig::VSSelector sel)
 	sm.AddMacro("VS_EXPAND", static_cast<int>(sel.expand));
 
 	const char* entry_point = (sel.expand != GSHWDrawConfig::VSExpand::None) ? "vs_main_expand" : "vs_main";
+	if (cached_only && !m_shader_cache.HasShader(D3D12ShaderCache::EntryType::VertexShader, m_tfx_source, sm.GetPtr(), entry_point))
+		return nullptr;
 	ComPtr<ID3DBlob> vs(m_shader_cache.GetVertexShader(m_tfx_source, sm.GetPtr(), entry_point));
 	it = m_tfx_vertex_shaders.emplace(sel.key, std::move(vs)).first;
 	return it->second.get();
 }
 
-const ID3DBlob* GSDevice12::GetTFXPixelShader(const GSHWDrawConfig::PSSelector& sel)
+const ID3DBlob* GSDevice12::GetTFXPixelShader(const GSHWDrawConfig::PSSelector& sel, bool cached_only)
 {
 	auto it = m_tfx_pixel_shaders.find(sel);
 	if (it != m_tfx_pixel_shaders.end())
@@ -3359,12 +3365,33 @@ const ID3DBlob* GSDevice12::GetTFXPixelShader(const GSHWDrawConfig::PSSelector& 
 	sm.AddMacro("PS_ROV_COLOR", sel.rov_color);
 	sm.AddMacro("PS_ROV_DEPTH", static_cast<u32>(sel.rov_depth));
 
+	if (cached_only && !m_shader_cache.HasShader(D3D12ShaderCache::EntryType::PixelShader, m_tfx_source, sm.GetPtr(), "ps_main"))
+		return nullptr;
 	ComPtr<ID3DBlob> ps(m_shader_cache.GetPixelShader(m_tfx_source, sm.GetPtr(), "ps_main"));
 	it = m_tfx_pixel_shaders.emplace(sel, std::move(ps)).first;
 	return it->second.get();
 }
 
+// With every colour masked the blending is off, and the pixel shader is the one without a second output.
+static GSHWDrawConfig::PSSelector EffectivePixelShader(const GSHWDrawConfig::PSSelector& ps, bool blend_effective)
+{
+	GSHWDrawConfig::PSSelector pps{ps};
+	if (!blend_effective)
+		pps.no_color1 = true;
+	return pps;
+}
+
 GSDevice12::ComPtr<ID3D12PipelineState> GSDevice12::CreateTFXPipeline(const PipelineSelector& p)
+{
+	const ID3DBlob* vs = GetTFXVertexShader(p.vs);
+	const ID3DBlob* ps = GetTFXPixelShader(EffectivePixelShader(p.ps, p.bs.IsEffective(p.cms)));
+	if (!vs || !ps)
+		return nullptr;
+	return BuildTFXPipeline(p, vs, ps, &m_shader_cache);
+}
+
+GSDevice12::ComPtr<ID3D12PipelineState> GSDevice12::BuildTFXPipeline(
+	const PipelineSelector& p, const ID3DBlob* vs, const ID3DBlob* ps, D3D12ShaderCache* cache) const
 {
 	static constexpr std::array<D3D12_PRIMITIVE_TOPOLOGY_TYPE, 3> topology_lookup = {{
 		D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT, // Point
@@ -3373,18 +3400,8 @@ GSDevice12::ComPtr<ID3D12PipelineState> GSDevice12::CreateTFXPipeline(const Pipe
 	}};
 
 	GSHWDrawConfig::BlendState pbs{p.bs};
-	GSHWDrawConfig::PSSelector pps{p.ps};
 	if (!p.bs.IsEffective(p.cms))
-	{
-		// disable blending when colours are masked
-		pbs = {};
-		pps.no_color1 = true;
-	}
-
-	const ID3DBlob* vs = GetTFXVertexShader(p.vs);
-	const ID3DBlob* ps = GetTFXPixelShader(pps);
-	if (!vs || !ps)
-		return nullptr;
+		pbs = {}; // disable blending when colours are masked
 
 	// Common state
 	D3D12::GraphicsPipelineBuilder gpb;
@@ -3481,7 +3498,7 @@ GSDevice12::ComPtr<ID3D12PipelineState> GSDevice12::CreateTFXPipeline(const Pipe
 			D3D12_BLEND_ZERO, D3D12_BLEND_OP_ADD);
 	}
 
-	ComPtr<ID3D12PipelineState> pipeline(gpb.Create(m_device.get(), m_shader_cache));
+	ComPtr<ID3D12PipelineState> pipeline(cache ? gpb.Create(m_device.get(), *cache) : gpb.Create(m_device.get()));
 	if (pipeline)
 	{
 		D3D12::SetObjectName(
@@ -3497,9 +3514,185 @@ const ID3D12PipelineState* GSDevice12::GetTFXPipeline(const PipelineSelector& p)
 	if (it != m_tfx_pipelines.end())
 		return it->second.get();
 
-	ComPtr<ID3D12PipelineState> pipeline(CreateTFXPipeline(p));
+	ComPtr<ID3D12PipelineState> pipeline(TakeWarmPipeline(p));
+	if (!pipeline)
+		pipeline = CreateTFXPipeline(p);
+	NotePipeline(p);
 	it = m_tfx_pipelines.emplace(p, std::move(pipeline)).first;
 	return it->second.get();
+}
+
+static constexpr u32 WARM_FILE_MAGIC = 0x4C504157u; // "WAPL"
+static constexpr size_t WARM_MAX_OWN = 4000, WARM_MAX_OTHERS = 800;
+
+void GSDevice12::GameChanged(const std::string& serial)
+{
+	if (serial.empty() || serial == m_warm_serial)
+		return;
+	StopWarmPipelines();
+	StartWarmPipelines(serial);
+}
+
+void GSDevice12::StartWarmPipelines(const std::string& serial)
+{
+	if (GSConfig.DisableShaderCache)
+		return;
+
+	const Common::Timer timer;
+	m_warm_serial = serial;
+	const std::string folder = Path::Combine(EmuFolders::Cache, "d3d12_pipelines");
+	FileSystem::CreateDirectoryPath(folder.c_str(), false);
+	const std::string own = Path::Combine(folder, Path::SanitizeFileName(serial) + ".bin");
+	const u32 header[3] = {WARM_FILE_MAGIC, SHADER_CACHE_VERSION, static_cast<u32>(sizeof(PipelineSelector))};
+
+	const auto read = [&header](const std::string& path, size_t limit) {
+		std::vector<PipelineSelector> list;
+		const std::optional<std::vector<u8>> data = FileSystem::ReadBinaryFile(path.c_str());
+		if (!data || data->size() < sizeof(header) || std::memcmp(data->data(), header, sizeof(header)) != 0)
+			return list;
+		const size_t count = std::min((data->size() - sizeof(header)) / sizeof(PipelineSelector), limit);
+		list.reserve(count);
+		for (size_t i = 0; i < count; i++)
+		{
+			PipelineSelector p;
+			std::memcpy(&p, data->data() + sizeof(header) + i * sizeof(PipelineSelector), sizeof(p));
+			if (p.topology < 3 && p.bs.op < 3)
+				list.push_back(p);
+		}
+		return list;
+	};
+
+	size_t queued = 0;
+	const auto queue = [this, &queued](const PipelineSelector& p) {
+		if (m_tfx_pipelines.find(p) != m_tfx_pipelines.end() || m_warm_pipelines.find(p) != m_warm_pipelines.end())
+			return;
+		// Only what is already compiled: compiling here would be the very wait this is meant to avoid.
+		const GSHWDrawConfig::PSSelector pps = EffectivePixelShader(p.ps, p.bs.IsEffective(p.cms));
+		if (!GetTFXVertexShader(p.vs, true) || !GetTFXPixelShader(pps, true))
+			return;
+		WarmPipeline warm;
+		warm.vs = m_tfx_vertex_shaders.find(p.vs.key)->second;
+		warm.ps = m_tfx_pixel_shaders.find(pps)->second;
+		m_warm_pipelines.emplace(p, std::move(warm));
+		m_warm_queue.push_back(p);
+		queued++;
+	};
+
+	// No worker is running yet, so nothing here needs the mutex.
+	const std::vector<PipelineSelector> known = read(own, WARM_MAX_OWN);
+	m_warm_noted.insert(known.begin(), known.end());
+	for (const PipelineSelector& p : known)
+		queue(p);
+
+	// Games share many of them: a disc opened for the first time starts with those of the others.
+	const size_t own_queued = queued;
+	FileSystem::FindResultsArray others;
+	FileSystem::FindFiles(folder.c_str(), "*.bin", FILESYSTEM_FIND_FILES, &others);
+	for (const FILESYSTEM_FIND_DATA& fd : others)
+	{
+		if (queued - own_queued >= WARM_MAX_OTHERS)
+			break;
+		if (fd.FileName == own)
+			continue;
+		for (const PipelineSelector& p : read(fd.FileName, WARM_MAX_OTHERS))
+		{
+			if (queued - own_queued >= WARM_MAX_OTHERS)
+				break;
+			queue(p);
+		}
+	}
+
+	const bool keep = !known.empty();
+	m_warm_file = FileSystem::OpenCFile(own.c_str(), keep ? "ab" : "wb");
+	if (m_warm_file && !keep && std::fwrite(header, sizeof(header), 1, m_warm_file) != 1)
+	{
+		std::fclose(m_warm_file);
+		m_warm_file = nullptr;
+	}
+
+	if (queued > 0)
+	{
+		m_warm_stop = false;
+		for (int i = 0; i < 2; i++)
+			m_warm_threads.emplace_back(&GSDevice12::WarmPipelineWorker, this);
+	}
+	Console.WriteLnFmt("D3D12: {} pipelines of {} and {} of other games to build ahead, listed in {:.1f} ms",
+		own_queued, serial, queued - own_queued, timer.GetTimeMilliseconds());
+}
+
+void GSDevice12::StopWarmPipelines()
+{
+	{
+		std::lock_guard lock(m_warm_mutex);
+		m_warm_stop = true;
+		m_warm_queue.clear();
+	}
+	m_warm_cv.notify_all();
+	for (std::thread& thread : m_warm_threads)
+		thread.join();
+	m_warm_threads.clear();
+	m_warm_pipelines.clear();
+	m_warm_noted.clear();
+	m_warm_serial = {};
+	m_warm_unflushed = 0;
+	if (m_warm_file)
+	{
+		std::fclose(m_warm_file);
+		m_warm_file = nullptr;
+	}
+}
+
+void GSDevice12::WarmPipelineWorker()
+{
+	Threading::SetNameOfCurrentThread("Pipeline warm-up");
+	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+	std::unique_lock lock(m_warm_mutex);
+	while (!m_warm_stop && !m_warm_queue.empty())
+	{
+		const PipelineSelector p = m_warm_queue.front();
+		m_warm_queue.pop_front();
+		const auto it = m_warm_pipelines.find(p);
+		if (it == m_warm_pipelines.end() || it->second.state != WarmPipeline::State::Queued)
+			continue; // The game needed it first.
+		it->second.state = WarmPipeline::State::Building;
+		const ComPtr<ID3DBlob> vs = it->second.vs, ps = it->second.ps;
+		lock.unlock();
+		ComPtr<ID3D12PipelineState> pipeline = BuildTFXPipeline(p, vs.get(), ps.get(), nullptr);
+		lock.lock();
+		// Only the GS thread erases, and never while it is being built.
+		WarmPipeline& warm = m_warm_pipelines.find(p)->second;
+		warm.pipeline = std::move(pipeline);
+		warm.state = WarmPipeline::State::Done;
+		m_warm_cv.notify_all();
+	}
+}
+
+GSDevice12::ComPtr<ID3D12PipelineState> GSDevice12::TakeWarmPipeline(const PipelineSelector& p)
+{
+	std::unique_lock lock(m_warm_mutex);
+	auto it = m_warm_pipelines.find(p);
+	if (it == m_warm_pipelines.end())
+		return {};
+	// Being built right now: its end is closer than a new one's.
+	if (it->second.state == WarmPipeline::State::Building)
+	{
+		m_warm_cv.wait(lock, [&] { return m_warm_pipelines.find(p)->second.state == WarmPipeline::State::Done; });
+		it = m_warm_pipelines.find(p);
+	}
+	ComPtr<ID3D12PipelineState> pipeline = std::move(it->second.pipeline);
+	m_warm_pipelines.erase(it);
+	return pipeline;
+}
+
+void GSDevice12::NotePipeline(const PipelineSelector& p)
+{
+	if (!m_warm_file || m_warm_noted.size() >= WARM_MAX_OWN || !m_warm_noted.insert(p).second)
+		return;
+	if (std::fwrite(&p, sizeof(p), 1, m_warm_file) == 1 && ++m_warm_unflushed >= 32)
+	{
+		std::fflush(m_warm_file);
+		m_warm_unflushed = 0;
+	}
 }
 
 bool GSDevice12::BindDrawPipeline(const PipelineSelector& p)
