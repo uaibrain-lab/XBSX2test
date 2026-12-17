@@ -24,8 +24,14 @@ namespace Host
 {
 	/// Typical durations for OSD messages.
 	static constexpr float OSD_CRITICAL_ERROR_DURATION = 20.0f;
+#ifdef WINRT_XBOX
+	// The app's notices last five seconds; these are worth a little longer.
+	static constexpr float OSD_ERROR_DURATION = 8.0f;
+	static constexpr float OSD_WARNING_DURATION = 6.0f;
+#else
 	static constexpr float OSD_ERROR_DURATION = 15.0f;
 	static constexpr float OSD_WARNING_DURATION = 10.0f;
+#endif
 	static constexpr float OSD_INFO_DURATION = 5.0f;
 	static constexpr float OSD_QUICK_DURATION = 2.5f;
 

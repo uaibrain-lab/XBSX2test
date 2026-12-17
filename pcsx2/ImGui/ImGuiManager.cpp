@@ -926,23 +926,33 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 	static constexpr float MOVE_DURATION = 0.5f;
 
 	ImFont* const font = s_standard_font;
+#ifdef WINRT_XBOX
+	// The app's notice card, the same in every engine: 380 wide and 24 from the corner of a 1280x720 page.
+	const float scale = std::max(0.5f, std::min(s_window_width / 1280.0f, s_window_height / 720.0f));
+	const float font_size = std::ceil(18.0f * scale);
+	const float card_width = std::ceil(380.0f * scale);
+#else
 	const float font_size = GetFontSizeStandard();
 	const float scale = s_global_scale;
+#endif
 #ifdef WINRT_XBOX
-	// The app's notice card: more room, rounder, a hairline instead of a grey box.
 	const float spacing = std::ceil(8.0f * scale);
 #else
 	const float spacing = std::ceil(5.0f * scale);
 #endif
 	const float margin = std::ceil(GSConfig.OsdMargin * scale);
 #ifdef WINRT_XBOX
-	const float padding = std::ceil(14.0f * scale);
-	const float rounding = std::ceil(14.0f * scale);
+	const float padding = std::ceil(18.0f * scale);
+	const float rounding = 0.0f;
 #else
 	const float padding = std::ceil(8.0f * scale);
 	const float rounding = std::ceil(5.0f * scale);
 #endif
+#ifdef WINRT_XBOX
+	const float max_width = std::min(card_width, s_window_width - margin * 2.0f) - padding * 2.0f;
+#else
 	const float max_width = s_window_width - (margin + padding) * 2.0f;
+#endif
 
 	float position_y = margin;
 	switch (GSConfig.OsdMessagesPos)
@@ -1037,8 +1047,7 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 		const ImVec2 text_size(
 			font->CalcTextSizeA(font_size, max_width, max_width, msg.text.c_str(), msg.text.c_str() + msg.text.length()));
 #ifdef WINRT_XBOX
-		// As wide as the app's other notices, whatever it says.
-		const ImVec2 size(std::max(text_size.x + padding * 2.0f, std::ceil(320.0f * scale)), text_size.y + padding * 2.0f);
+		const ImVec2 size(max_width + padding * 2.0f, text_size.y + padding * 2.0f);
 #else
 		const ImVec2 size(text_size.x + padding * 2.0f, text_size.y + padding * 2.0f);
 #endif
@@ -1059,7 +1068,8 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 		ImDrawList* dl = ImGui::GetBackgroundDrawList();
 #ifdef WINRT_XBOX
 		dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0x11, 0x13, 0x15, opacity * 240 / 255), rounding);
-		dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0xff, 0xff, 0xff, opacity * 26 / 255), rounding);
+		dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0xff, 0xff, 0xff, opacity * 31 / 255), rounding);
+		dl->AddRectFilled(pos, ImVec2(pos.x + std::ceil(4.0f * scale), pos.y + size.y), IM_COL32(0xf5, 0xf5, 0xf7, opacity));
 #else
 		dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0x21, 0x21, 0x21, opacity), rounding);
 		dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0x48, 0x48, 0x48, opacity), rounding);
