@@ -86,37 +86,28 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_adjusted_value_v2(void);
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_paused_v2(void);
 // Read the serial from ISO/CHD metadata without booting. Output capacity >= 11.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_disc_serial_v2(const char* path,char* output,unsigned capacity);
-// Packed overlay snapshot: bit 0 visible; bits 1..3 row; 4..7 slot;
-// 8..10 notice (0 none,1 working,2 success,3 failure,4 confirm,5 pausing,6 hardcore restriction);
-// 11..12 language (0 English,1 Portuguese,2 Spanish); bit 13 is the high row bit.
-// Bit 14 selects session quick settings. Main rows 0..15.
-// Quick settings: bits 17..18 select bank 0 general (12 rows), 1 graphics (14), 2 OSD (12).
-// ADJUST_SETTING argument = (bank * 16 + row) * 2 + direction.
-// Bits 15..16 select detail page (1 properties, 2 achievements, 3 leaderboards).
-// Bits 17..31 are the detail list offset, except leaderboard entry mode:
-// bit 31 opens entries, bit 30 selects top scores, bits 17..24 board index,
-// bits 25..29 entry scroll offset. Zero hides.
-UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_overlay_v2(uint32_t snapshot);
 // Same pending/result protocol. Caller supplies a user-selected native path;
 // the engine verifies accessibility and disc format, then uses ChangeDisc.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_disc_v2(const wchar_t* absolute_disc_path);
 // Set the explicit exit preference while paused; request_exit still performs shutdown.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_exit_save_v2(int save_state);
-// Controller mapping over the paused game: the engine draws, the host owns the sequence and reads the pads.
-// state: bit 0 visible; 1..3 port; 4..8 step 0..24; 9..11 view (0 release the inputs, 1 press the input,
-// 2 recorded, 3 review, 4 release to leave the review); 12 already used; 13 more than one input;
-// 14..18 input just recorded (31 none). inputs: count==24 physical inputs, -1 = not yet. Zero state hides.
-UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_mapping_v1(uint32_t state, const signed char* inputs, uint32_t count);
+// The pause menu is drawn by the host: the engine gives it the data below and shows its picture over the
+// whole output. RGBA, top row first; 0x0 removes it. At most 4096 a side.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_image_v1(const uint8_t* rgba, uint32_t width, uint32_t height);
+// Current values of the quick settings, by id (bank * 16 + row: 0 general, 1 graphics, 2 OSD). Returns how many.
+// ADJUST_SETTING argument = id * 2 + direction.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_values_v1(int* output, uint32_t capacity);
+// UTF-8 lines: title, then "name: value". Returns the length, 0 = none or too small.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_details_v1(char* output, uint32_t capacity);
+// Picture of the paused game. Null output only tells the size; capacity in bytes.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_frame_v1(uint32_t* width, uint32_t* height, uint8_t* rgba, uint32_t capacity);
+// Save states, as of the last UAIBRAIN_PS2_MENU_LIST_STATES or SAVE_SLOT: 0 the one saved on exit, 1..10 the
+// slots, 11..20 the previous version of each. 1 = exists. modified: seconds since 1970. Size 0x0 = no picture.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_state_v1(uint32_t index, int64_t* modified, uint32_t* width, uint32_t* height,
+                                                            uint8_t* rgba, uint32_t capacity);
 // Same pending/result protocol, VM paused. Connects the DualShock 2 of port 1 or 2 and gives it
 // the 24 physical inputs (0..23, 24 = none) for the running session. The host stores them.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_bind_pad_v1(int port, const signed char* inputs, uint32_t count);
-// Save states as a list with pictures, drawn over the paused game. UAIBRAIN_PS2_MENU_LIST_STATES reads it first.
-// State numbers: 0 the one saved on exit, 1..10 the slots, 11..20 the previous version of each slot.
-// view: bit 0 visible; 1..2 list (0 load: states 0..10, 1 save: 1..10, 2 load previous: 11..20);
-// 3..7 selected row; 8 asking for confirmation; 9 the chosen one is empty. Zero hides and frees the pictures.
-UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_states_view_v1(uint32_t view);
-// Bit n: state n exists, as of the last listing.
-UAIBRAIN_PS2_CORE_ENTRY uint32_t uaibrain_ps2_core_menu_states_used_v1(void);
 // Why the last save or load failed, UTF-8. Returns its length, 0 = no reason known.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_error_v1(char* output, uint32_t capacity);
 // Create an exclusively owned sparse HDD image in the host library's LocalFolder.

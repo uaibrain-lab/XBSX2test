@@ -149,9 +149,10 @@ if($LASTEXITCODE -ne 0){throw "HUB_PS2_EXPORT_INSPECTION_FAILED"}
 foreach($symbol in @(
  'uaibrain_ps2_core_api_v2','uaibrain_ps2_core_session_state_v2','uaibrain_ps2_core_release_v2',
  'uaibrain_ps2_core_menu_submit_v2','uaibrain_ps2_core_menu_result_v2','uaibrain_ps2_core_menu_paused_v2',
- 'uaibrain_ps2_core_menu_overlay_v2','uaibrain_ps2_core_menu_disc_v2','uaibrain_ps2_core_menu_exit_save_v2',
- 'uaibrain_ps2_core_menu_mapping_v1','uaibrain_ps2_core_menu_bind_pad_v1',
- 'uaibrain_ps2_core_menu_states_view_v1','uaibrain_ps2_core_menu_states_used_v1','uaibrain_ps2_core_menu_error_v1',
+ 'uaibrain_ps2_core_menu_disc_v2','uaibrain_ps2_core_menu_exit_save_v2',
+ 'uaibrain_ps2_core_menu_image_v1','uaibrain_ps2_core_menu_values_v1','uaibrain_ps2_core_menu_details_v1',
+ 'uaibrain_ps2_core_menu_frame_v1','uaibrain_ps2_core_menu_state_v1','uaibrain_ps2_core_menu_bind_pad_v1',
+ 'uaibrain_ps2_core_menu_error_v1',
  'uaibrain_ps2_core_create_hdd_v2','uaibrain_ps2_core_create_card_v2','uaibrain_ps2_core_backup_card_v2',
         'uaibrain_ps2_core_audio_options_v2',
         'uaibrain_ps2_core_usb_subtypes_v2',
@@ -162,7 +163,20 @@ foreach($symbol in @(
   throw "HUB_PS2_REQUIRED_EXPORT_MISSING=$symbol"
  }
 }
-Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK=17"
+Write-Host "HUB_PS2_REQUIRED_EXPORTS_OK"
+# The widescreen and no-interlace patches are not in the source: like the project's own builds, take
+# the published set. Without it every game opens with an error and those options do nothing.
+$patches=Join-Path $resources "patches.zip"
+$patchesUrl="https://github.com/PCSX2/pcsx2_patches/releases/download/latest/patches.zip"
+for($attempt=1;;++$attempt){
+ try{Invoke-WebRequest -Uri $patchesUrl -OutFile $patches -UseBasicParsing -TimeoutSec 120;break}
+ catch{if($attempt -ge 4){throw "HUB_PS2_PATCHES_DOWNLOAD_FAILED: $_"};Start-Sleep -Seconds (5*$attempt)}
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$archive=[IO.Compression.ZipFile]::OpenRead($patches)
+try{$patchCount=@($archive.Entries | Where-Object {$_.FullName -like '*.pnach'}).Count}finally{$archive.Dispose()}
+if($patchCount -lt 500){throw "HUB_PS2_PATCHES_INCOMPLETE=$patchCount"}
+Write-Host "HUB_PS2_PATCHES=$patchCount sha256=$((Get-FileHash -LiteralPath $patches -Algorithm SHA256).Hash.ToLowerInvariant())"
 $afterRevision=(& git -C $root rev-parse HEAD | Out-String).Trim()
 if($LASTEXITCODE -ne 0 -or $afterRevision -ne $sourceRevision){throw "HUB_PS2_SOURCE_CHANGED"}
 $sourceDirty=(& git -C $root status --porcelain --untracked-files=no | Out-String).Trim()

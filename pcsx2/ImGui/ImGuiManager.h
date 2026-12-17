@@ -60,19 +60,8 @@ namespace ImGuiManager
 	/// Renders any on-screen display elements.
 	void RenderOSD();
 #ifdef WINRT_XBOX
-	// UI thread publishes the snapshot; only the GS thread draws it.
-	bool SetEmbeddedMenuSnapshot(u32 snapshot);
-	bool SetEmbeddedMapping(u32 state, const std::array<signed char, 24>& inputs);
-	/// CPU thread: reads the running game's states and their pictures for the host's menu.
-	bool ListEmbeddedStates();
-	/// CPU thread, with the GS open.
-	void ClearEmbeddedStates();
-	bool SetEmbeddedStatesView(u32 view);
-	u32 EmbeddedStatesUsed();
-	void SetEmbeddedMenuError(std::string reason);
-	std::string EmbeddedMenuError();
-	// CPU thread publishes effective native values and game details as one snapshot.
-	void SetEmbeddedMenuValues(std::vector<int> values, std::vector<std::string> details);
+	/// GS thread: RGBA covering the whole output while the host's menu is open. Zero size removes it.
+	void SetEmbeddedMenuImage(u32 width, u32 height, const std::vector<u32>& pixels);
 #endif
 
 	/// Returns the scale of all on-screen elements.

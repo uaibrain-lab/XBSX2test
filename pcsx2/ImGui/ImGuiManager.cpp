@@ -14,7 +14,6 @@
 #include "Input/InputManager.h"
 #include "MTGS.h"
 #include "PerformanceMetrics.h"
-#include "SaveState.h"
 #include "Recording/InputRecording.h"
 #include "VMManager.h"
 
@@ -35,7 +34,6 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
-#include <ctime>
 #include <deque>
 #include <mutex>
 #include <unordered_map>
@@ -228,7 +226,7 @@ bool ImGuiManager::InitializeFullscreenUI()
 }
 
 #ifdef WINRT_XBOX
-static void DestroyEmbeddedStates();
+static void DestroyEmbeddedMenuImage();
 #endif
 
 void ImGuiManager::Shutdown(bool clear_state)
@@ -239,7 +237,7 @@ void ImGuiManager::Shutdown(bool clear_state)
 	ImGuiFullscreen::SetFont(nullptr);
 	SaveStateSelectorUI::DestroyTextures();
 #ifdef WINRT_XBOX
-	DestroyEmbeddedStates();
+	DestroyEmbeddedMenuImage();
 #endif
 	if (clear_state)
 		s_fullscreen_ui_was_initialized = false;
@@ -930,10 +928,20 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 	ImFont* const font = s_standard_font;
 	const float font_size = GetFontSizeStandard();
 	const float scale = s_global_scale;
+#ifdef WINRT_XBOX
+	// The app's notice card: more room, rounder, a hairline instead of a grey box.
+	const float spacing = std::ceil(8.0f * scale);
+#else
 	const float spacing = std::ceil(5.0f * scale);
+#endif
 	const float margin = std::ceil(GSConfig.OsdMargin * scale);
+#ifdef WINRT_XBOX
+	const float padding = std::ceil(14.0f * scale);
+	const float rounding = std::ceil(14.0f * scale);
+#else
 	const float padding = std::ceil(8.0f * scale);
 	const float rounding = std::ceil(5.0f * scale);
+#endif
 	const float max_width = s_window_width - (margin + padding) * 2.0f;
 
 	float position_y = margin;
@@ -1044,8 +1052,13 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 		const ImVec4 text_rect(pos.x + padding, pos.y + padding, pos.x + size.x - padding, pos.y + size.y - padding);
 
 		ImDrawList* dl = ImGui::GetBackgroundDrawList();
+#ifdef WINRT_XBOX
+		dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0x11, 0x13, 0x15, opacity * 240 / 255), rounding);
+		dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0xff, 0xff, 0xff, opacity * 26 / 255), rounding);
+#else
 		dl->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0x21, 0x21, 0x21, opacity), rounding);
 		dl->AddRect(pos, ImVec2(pos.x + size.x, pos.y + size.y), IM_COL32(0x48, 0x48, 0x48, opacity), rounding);
+#endif
 		dl->AddText(font, font_size, ImVec2(text_rect.x, text_rect.y), IM_COL32(0xff, 0xff, 0xff, opacity), msg.text.c_str(),
 			msg.text.c_str() + msg.text.length(), max_width, &text_rect);
 
@@ -1064,452 +1077,34 @@ void ImGuiManager::DrawOSDMessages(Common::Timer::Value current_time)
 }
 
 #ifdef WINRT_XBOX
-static std::atomic<u32> s_embedded_menu_snapshot{0};
-static std::mutex s_embedded_menu_values_mutex;
-static std::vector<int> s_embedded_menu_values;
-static std::vector<std::string> s_embedded_game_details;
+// The pause menu as the host drew it, with the same design as the rest of the app. GS thread only.
+static std::unique_ptr<GSTexture> s_embedded_menu_image;
 
-void ImGuiManager::SetEmbeddedMenuValues(std::vector<int> values, std::vector<std::string> details)
+void ImGuiManager::SetEmbeddedMenuImage(u32 width, u32 height, const std::vector<u32>& pixels)
 {
-	std::lock_guard lock(s_embedded_menu_values_mutex);
-	s_embedded_menu_values = std::move(values);
-	s_embedded_game_details = std::move(details);
+	if (s_embedded_menu_image && (!width || s_embedded_menu_image->GetWidth() != static_cast<int>(width) ||
+									 s_embedded_menu_image->GetHeight() != static_cast<int>(height)))
+		g_gs_device->Recycle(s_embedded_menu_image.release());
+	if (!width || !height || pixels.size() != static_cast<size_t>(width) * height)
+		return;
+	if (!s_embedded_menu_image)
+		s_embedded_menu_image.reset(g_gs_device->CreateTexture(width, height, 1, GSTexture::Format::Color));
+	if (s_embedded_menu_image &&
+		!s_embedded_menu_image->Update(GSVector4i(0, 0, width, height), pixels.data(), sizeof(u32) * width))
+		g_gs_device->Recycle(s_embedded_menu_image.release());
 }
 
-bool ImGuiManager::SetEmbeddedMenuSnapshot(u32 snapshot)
+static void DestroyEmbeddedMenuImage()
 {
-	return s_embedded_menu_snapshot.exchange(snapshot, std::memory_order_acq_rel) != snapshot;
+	if (s_embedded_menu_image)
+		g_gs_device->Recycle(s_embedded_menu_image.release());
 }
 
-static std::mutex s_embedded_mapping_mutex;
-static u32 s_embedded_mapping{0};
-static std::array<signed char, 24> s_embedded_mapping_inputs{};
-
-bool ImGuiManager::SetEmbeddedMapping(u32 state, const std::array<signed char, 24>& inputs)
-{
-	std::lock_guard lock(s_embedded_mapping_mutex);
-	const bool changed = s_embedded_mapping != state || s_embedded_mapping_inputs != inputs;
-	s_embedded_mapping = state;
-	s_embedded_mapping_inputs = inputs;
-	return changed;
-}
-
-// States of the running game: 0 saved on exit, 1..10 the slots, 11..20 the previous version of each.
-struct EmbeddedState
-{
-	bool used = false;
-	std::string when;
-	u32 width = 0, height = 0;
-	std::vector<u32> pixels; // Only until the picture is on the GPU.
-	std::unique_ptr<GSTexture> picture;
-};
-using EmbeddedStates = std::array<EmbeddedState, 21>;
-static EmbeddedStates s_embedded_states; // GS thread only.
-static std::atomic<u32> s_embedded_states_used{0};
-static std::atomic<u32> s_embedded_states_view{0};
-static std::mutex s_embedded_menu_error_mutex;
-static std::string s_embedded_menu_error;
-
-static void ReplaceEmbeddedStates(EmbeddedStates states)
-{
-	for (EmbeddedState& state : s_embedded_states)
-	{
-		if (state.picture)
-			g_gs_device->Recycle(state.picture.release());
-	}
-	s_embedded_states = std::move(states);
-	for (EmbeddedState& state : s_embedded_states)
-	{
-		if (state.pixels.empty())
-			continue;
-		state.picture.reset(g_gs_device->CreateTexture(state.width, state.height, 1, GSTexture::Format::Color));
-		if (state.picture && !state.picture->Update(GSVector4i(0, 0, state.width, state.height), state.pixels.data(), sizeof(u32) * state.width))
-			g_gs_device->Recycle(state.picture.release());
-		state.pixels = {};
-	}
-}
-
-static void DestroyEmbeddedStates()
-{
-	ReplaceEmbeddedStates({});
-}
-
-bool ImGuiManager::ListEmbeddedStates()
-{
-	if (!VMManager::HasValidVM() || !MTGS::IsOpen())
-		return false;
-	const std::string serial = VMManager::GetDiscSerial();
-	const u32 crc = VMManager::GetDiscCRC();
-	auto states = std::make_shared<EmbeddedStates>(); // The GS queue copies its functions.
-	u32 used = 0;
-	for (u32 i = 0; i < states->size(); i++)
-	{
-		const std::string path = VMManager::GetSaveStateFileName(serial.c_str(), crc,
-			i == 0 ? -1 : static_cast<s32>(i > 10 ? i - 10 : i), i > 10);
-		FILESYSTEM_STAT_DATA sd;
-		if (path.empty() || !FileSystem::StatFile(path.c_str(), &sd))
-			continue;
-		EmbeddedState& state = (*states)[i];
-		state.used = true;
-		used |= 1u << i;
-		const std::time_t modified = sd.ModificationTime;
-		std::tm local = {};
-#ifdef _MSC_VER
-		localtime_s(&local, &modified);
-#else
-		localtime_r(&modified, &local);
-#endif
-		char when[32];
-		if (std::strftime(when, sizeof(when), "%d/%m/%Y  %H:%M", &local))
-			state.when = when;
-		if (!SaveState_ReadScreenshot(path, &state.width, &state.height, &state.pixels) ||
-			state.pixels.size() < static_cast<size_t>(state.width) * state.height)
-			state.pixels.clear(); // Still listed by its date.
-	}
-	MTGS::RunOnGSThread([states]() { ReplaceEmbeddedStates(std::move(*states)); });
-	s_embedded_states_used.store(used, std::memory_order_release);
-	return true;
-}
-
-void ImGuiManager::ClearEmbeddedStates()
-{
-	MTGS::RunOnGSThread([]() { ReplaceEmbeddedStates({}); });
-	s_embedded_states_used.store(0, std::memory_order_release);
-}
-
-bool ImGuiManager::SetEmbeddedStatesView(u32 view)
-{
-	return s_embedded_states_view.exchange(view, std::memory_order_acq_rel) != view;
-}
-
-u32 ImGuiManager::EmbeddedStatesUsed()
-{
-	return s_embedded_states_used.load(std::memory_order_acquire);
-}
-
-void ImGuiManager::SetEmbeddedMenuError(std::string reason)
-{
-	std::lock_guard lock(s_embedded_menu_error_mutex);
-	s_embedded_menu_error = std::move(reason);
-}
-
-std::string ImGuiManager::EmbeddedMenuError()
-{
-	std::lock_guard lock(s_embedded_menu_error_mutex);
-	return s_embedded_menu_error;
-}
-
-// Draw only; controller events and commands belong to the Arara host.
 static void DrawEmbeddedMenu()
 {
-	const u32 snapshot = s_embedded_menu_snapshot.load(std::memory_order_acquire);
-	if (!(snapshot & 1u) || !VMManager::HasValidVM() || !s_standard_font)
-		return;
-	const unsigned selected = ((snapshot >> 1) & 7u) | ((snapshot >> 10) & 8u);
-	const unsigned notice = (snapshot >> 8) & 7u;
-	const unsigned language = (snapshot >> 11) & 3u;
-	const unsigned detail = (snapshot >> 15) & 3u;
-	const unsigned category = (snapshot >> 17) & 7u;
-	const bool quick = (snapshot & (1u << 14)) != 0;
-	const auto tr = [language](const char* en, const char* pt, const char* es) {
-		return language == 1 ? pt : language == 2 ? es : en;
-	};
-	const char* labels[] = {
-		tr("Resume", "Continuar", "Continuar"), tr("Save state", "Salvar estado", "Guardar estado"),
-		tr("Load state", "Carregar estado", "Cargar estado"), tr("Reset game", "Reiniciar jogo", "Reiniciar juego"),
-		tr("Change disc", "Trocar disco", "Cambiar disco"), tr("Save and exit", "Salvar e sair", "Guardar y salir"),
-		tr("Exit without state", "Sair sem salvar estado", "Salir sin guardar estado"),
-		tr("Speed limiter", "Limite de velocidade", "Límite de velocidad"),
-		tr("Switch renderer", "Trocar renderizador", "Cambiar renderizador"),
-		tr("Swap memory cards", "Inverter memory cards", "Intercambiar tarjetas"),
-		tr("Load backup", "Carregar backup", "Cargar copia"),
-		tr("Graphics and audio", "Gráficos e áudio", "Gráficos y audio"),
-		tr("Eject disc", "Ejetar disco", "Expulsar disco"),
-		tr("Game properties", "Propriedades do jogo", "Propiedades del juego"),
-		tr("Map controller 1", "Mapear controle 1", "Asignar mando 1"), tr("Map controller 2", "Mapear controle 2", "Asignar mando 2")
-	};
-	const unsigned groups[6][7] = {{0,1,11,13,3,5},{1,2,10,9},{11,1,2,14,15,7,8},{13},{3,4,12},{5,6}};
-	const unsigned lengths[] = {6,4,7,1,3,2};
-	const char* categories[] = {labels[0], tr("Saves", "Salvamentos", "Guardados"),
-		tr("Settings", "Configurações", "Configuración"), tr("Game information", "Informações do jogo", "Información del juego"),
-		tr("System", "Sistema", "Sistema"), tr("Exit", "Sair", "Salir")};
-	const char* notices[] = {"", tr("Working...", "Aguarde...", "Procesando..."),
-		tr("Completed", "Concluído", "Completado"), tr("Action unavailable or failed", "Ação indisponível ou falhou", "Acción no disponible o fallida"),
-		tr("Press A again to confirm", "Pressione A novamente para confirmar", "Pulsa A otra vez para confirmar"),
-		tr("Pausing...", "Pausando...", "Pausando..."),
-		tr("Saved for this game", "Salvo para este jogo", "Guardado para este juego"),
-		tr("Could not save settings", "Não foi possível salvar", "No se pudo guardar")};
-	const ImVec2 screen = ImGui::GetIO().DisplaySize;
-	if (screen.x <= 0 || screen.y <= 0)
-		return;
-	const float scale = std::min(screen.x / 1280.0f, screen.y / 720.0f);
-	const float x = (screen.x-1280*scale)*0.5f+48*scale;
-	const float y = (screen.y - 580.0f * scale) * 0.5f;
-	auto* draw = ImGui::GetForegroundDrawList();
-	draw->AddRectFilled(ImVec2(0, 0), screen, IM_COL32(0, 0, 0, 45));
-	draw->AddRectFilled(ImVec2(x+4*scale,y+8*scale), ImVec2(x+704*scale,y+588*scale), IM_COL32(0,0,0,100), 20*scale);
-	draw->AddRectFilled(ImVec2(x, y), ImVec2(x + 700 * scale, y + 580 * scale), IM_COL32(19, 21, 24, 250), 20 * scale);
-	draw->AddRect(ImVec2(x,y),ImVec2(x+700*scale,y+580*scale),IM_COL32(63,70,82,255),20*scale);
-	const auto row = [&](float dy,bool focused){
-		draw->AddRectFilled(ImVec2(x+20*scale,y+dy*scale),ImVec2(x+680*scale,y+(dy+48)*scale),
-			focused?IM_COL32(48,58,70,255):IM_COL32(29,32,38,255),10*scale);
-		if(focused){
-			draw->AddRect(ImVec2(x+20*scale,y+dy*scale),ImVec2(x+680*scale,y+(dy+48)*scale),IM_COL32(139,216,232,220),10*scale);
-			draw->AddRectFilled(ImVec2(x+24*scale,y+(dy+11)*scale),ImVec2(x+28*scale,y+(dy+37)*scale),IM_COL32(139,216,232,255),2*scale);
-		}
-	};
-	const auto text = [&](float dx, float dy, const char* label, float size, u32 color = IM_COL32(245,245,247,255)) {
-		draw->AddText(s_standard_font, size * scale, ImVec2(x + dx * scale, y + dy * scale), color, label);
-	};
-	text(28, 18, "ARARA", 28);
-	u32 mapping;
-	std::array<signed char, 24> mapped;
-	{
-		std::lock_guard lock(s_embedded_mapping_mutex);
-		mapping = s_embedded_mapping;
-		mapped = s_embedded_mapping_inputs;
-	}
-	if (mapping & 1u)
-	{
-		// PS2 buttons and the physical inputs, both in the order the Arara frontend stores them.
-		const char* const buttons[24] = {tr("Cross","Cruz","Cruz"),tr("Circle","Círculo","Círculo"),tr("Square","Quadrado","Cuadrado"),tr("Triangle","Triângulo","Triángulo"),
-			"L1","R1","L2","R2","L3","R3","Select","Start",
-			tr("D-pad up","Direcional cima","Cruceta arriba"),tr("D-pad down","Direcional baixo","Cruceta abajo"),tr("D-pad left","Direcional esq.","Cruceta izq."),tr("D-pad right","Direcional dir.","Cruceta der."),
-			tr("Left stick up","Analógico E cima","Stick izq. arriba"),tr("Left stick down","Analógico E baixo","Stick izq. abajo"),tr("Left stick left","Analógico E esq.","Stick izq. izq."),tr("Left stick right","Analógico E dir.","Stick izq. der."),
-			tr("Right stick up","Analógico D cima","Stick der. arriba"),tr("Right stick down","Analógico D baixo","Stick der. abajo"),tr("Right stick left","Analógico D esq.","Stick der. izq."),tr("Right stick right","Analógico D dir.","Stick der. der.")};
-		const char* const physical[24] = {"A","B","X","Y","LB","RB","LT","RT","LS","RS","View","Menu",
-			tr("D-pad up","Dir. cima","Cruz arr."),tr("D-pad down","Dir. baixo","Cruz abj."),tr("D-pad left","Dir. esq.","Cruz izq."),tr("D-pad right","Dir. dir.","Cruz der."),
-			tr("LS up","LS cima","LS arr."),tr("LS down","LS baixo","LS abj."),tr("LS left","LS esq.","LS izq."),tr("LS right","LS dir.","LS der."),
-			tr("RS up","RS cima","RS arr."),tr("RS down","RS baixo","RS abj."),tr("RS left","RS esq.","RS izq."),tr("RS right","RS dir.","RS der.")};
-		const unsigned port = (mapping >> 1) & 7u, step = (mapping >> 4) & 31u, view = (mapping >> 9) & 7u, last = (mapping >> 14) & 31u;
-		const u32 accent = IM_COL32(139,216,232,255), muted = IM_COL32(173,184,198,255);
-		const auto title = fmt::format("{} {}", tr("Map controller","Mapear controle","Asignar mando"), port);
-		text(28, 55, title.c_str(), 20, muted);
-		const auto progress = fmt::format("{} / 24", std::min(step + 1, 24u));
-		draw->AddRectFilled(ImVec2(x+28*scale,y+90*scale),ImVec2(x+672*scale,y+96*scale),IM_COL32(29,32,38,255),3*scale);
-		if (step)
-			draw->AddRectFilled(ImVec2(x+28*scale,y+90*scale),ImVec2(x+(28+644*std::min(step,24u)/24.0f)*scale,y+96*scale),accent,3*scale);
-		if (view >= 3)
-		{
-			for (unsigned i = 0; i < 24; ++i)
-			{
-				const float cx = 28.0f + (i / 8) * 216.0f, cy = 110.0f + (i % 8) * 50.0f;
-				draw->AddRectFilled(ImVec2(x+cx*scale,y+cy*scale),ImVec2(x+(cx+208)*scale,y+(cy+44)*scale),IM_COL32(29,32,38,255),8*scale);
-				text(cx+10, cy+3, buttons[i], 17);
-				text(cx+10, cy+23, mapped[i] >= 0 && mapped[i] < 24 ? physical[mapped[i]] : "-", 16, accent);
-			}
-		}
-		else
-		{
-			text(560, 26+29, progress.c_str(), 20, accent);
-			const unsigned now = std::min(step, 23u);
-			text(60, 170, tr("PS2 button","Botão do PS2","Botón de PS2"), 18, muted);
-			text(60, 200, buttons[now], 44);
-			text(60, 290, (mapping & (1u<<13)) ? tr("Use one input at a time.","Use uma entrada por vez.","Usa un botón a la vez.") :
-				(mapping & (1u<<12)) ? tr("Already used. Try another.","Botão já usado. Tente outro.","Botón ya usado. Prueba otro.") :
-				view == 1 ? tr("Press the button you want","Pressione o botão que você quer","Pulsa el botón que quieras") :
-				view == 2 ? tr("Recorded. Release it","Registrado. Solte o botão","Registrado. Suelta el botón") :
-				tr("Release all buttons","Solte os botões","Suelta los botones"), 24, accent);
-			if (last < 24)
-				text(60, 330, physical[last], 30);
-			if (step == 0)
-				text(60, 400, tr("The controller that presses first is the one being mapped.","O controle que apertar primeiro é o que será mapeado.","El mando que pulse primero es el que se asigna."), 18, muted);
-		}
-		draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
-		text(28, 537, view >= 3 ? tr("A Save    X Redo last    B Discard","A Salvar    X Refazer o último    B Descartar","A Guardar    X Repetir el último    B Descartar") :
-			tr("Menu + View Cancel","Menu + View Cancelar","Menu + View Cancelar"), 17, muted);
-		return;
-	}
-	const u32 states_view = s_embedded_states_view.load(std::memory_order_acquire);
-	if (states_view & 1u)
-	{
-		const u32 accent = IM_COL32(139,216,232,255), muted = IM_COL32(173,184,198,255), bright = IM_COL32(245,245,247,255);
-		const unsigned list = (states_view >> 1) & 3u, chosen = (states_view >> 3) & 31u;
-		const unsigned count = list == 0 ? 11u : 10u, base = list == 0 ? 0u : list == 1 ? 1u : 11u;
-		const auto name = [&](unsigned id) -> std::string {
-			return id == 0 ? std::string(tr("Saved on exit","Salvo ao sair","Guardado al salir")) : fmt::format("Slot {}", id > 10 ? id - 10 : id);
-		};
-		const auto picture = [&](const EmbeddedState& state, float px, float py, float w, float h) {
-			const ImVec2 from(x+px*scale,y+py*scale), to(x+(px+w)*scale,y+(py+h)*scale);
-			draw->AddRectFilled(from,to,IM_COL32(10,11,13,255),4*scale);
-			if (state.picture)
-				draw->AddImage(reinterpret_cast<ImTextureID>(state.picture->GetNativeHandle()),from,to);
-		};
-		text(28, 55, list == 1 ? tr("Save state: choose where","Salvar estado: escolha onde","Guardar estado: elige dónde") :
-			list == 2 ? tr("Load the previous version of a slot","Carregar a versão anterior de um slot","Cargar la versión anterior de un slot") :
-			tr("Load state: choose which","Carregar estado: escolha qual","Cargar estado: elige cuál"), 20, muted);
-		const unsigned first = chosen < 5 ? 0u : std::min(chosen - 4u, count - 6u);
-		for (unsigned i = first; i < std::min(first + 6u, count); ++i)
-		{
-			const EmbeddedState& state = s_embedded_states[base + i];
-			const float dy = 92.0f + (i - first) * 63.0f;
-			const ImVec2 from(x+20*scale,y+dy*scale), to(x+680*scale,y+(dy+57)*scale);
-			draw->AddRectFilled(from,to,i==chosen?IM_COL32(48,58,70,255):IM_COL32(29,32,38,255),10*scale);
-			if (i == chosen)
-				draw->AddRect(from,to,IM_COL32(139,216,232,220),10*scale);
-			picture(state, 30, dy + 4.5f, 64, 48);
-			text(110, dy + 7, name(base + i).c_str(), 21, state.used ? bright : muted);
-			text(110, dy + 33, state.used ? state.when.c_str() : tr("Empty","Vazio","Vacío"), 16, muted);
-		}
-		// The chosen one large enough to recognize, beside the list.
-		const EmbeddedState& state = s_embedded_states[std::min<size_t>(base + chosen, s_embedded_states.size() - 1)];
-		draw->AddRectFilled(ImVec2(x+716*scale,y+92*scale),ImVec2(x+1184*scale,y+512*scale),IM_COL32(19,21,24,250),16*scale);
-		draw->AddRect(ImVec2(x+716*scale,y+92*scale),ImVec2(x+1184*scale,y+512*scale),IM_COL32(63,70,82,255),16*scale);
-		picture(state, 730, 106, 440, 330);
-		text(730, 448, name(base + chosen).c_str(), 24);
-		text(730, 480, state.used ? state.when.c_str() : tr("Empty","Vazio","Vacío"), 18, muted);
-		const std::string reason = notice == 3 ? ImGuiManager::EmbeddedMenuError() : std::string();
-		const char* message = (states_view & (1u<<8)) ?
-			(list == 1 ? tr("Press A again to overwrite it","Pressione A de novo para salvar por cima","Pulsa A otra vez para sobrescribir") :
-				tr("Press A again. Progress not saved is lost","Pressione A de novo. O que não foi salvo se perde","Pulsa A otra vez. Lo no guardado se pierde")) :
-			(states_view & (1u<<9)) ? tr("This slot is empty","Este slot está vazio","Este slot está vacío") :
-			reason.empty() ? notices[notice] : reason.c_str();
-		draw->PushClipRect(ImVec2(x+20*scale,y+470*scale),ImVec2(x+680*scale,y+528*scale),true);
-		draw->AddText(s_standard_font, 17*scale, ImVec2(x+28*scale,y+478*scale), accent, message, nullptr, 644*scale);
-		draw->PopClipRect();
-		draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
-		text(28, 537, list == 1 ? tr("A Save here    B Back    D-pad Navigate","A Salvar aqui    B Voltar    Direcional Navegar","A Guardar aquí    B Volver    Cruceta Navegar") :
-			tr("A Load    B Back    D-pad Navigate","A Carregar    B Voltar    Direcional Navegar","A Cargar    B Volver    Cruceta Navegar"), 17, muted);
-		return;
-	}
-	text(28, 55, quick||(!detail&&category==2)?tr("Settings", "Configurações", "Configuración"):tr("Pause menu", "Menu de pausa", "Menú de pausa"), 20, IM_COL32(173,184,198,255));
-	text(500, 26, "PlayStation 2", 19, IM_COL32(139,216,232,255));
-	if (quick)
-	{
-		const unsigned bank = (snapshot >> 17) & 3u;
-		const unsigned count = bank == 1 ? 16u : 12u;
-		const auto label = [&](unsigned id) -> const char* {
-			switch(id) {
-			case 1: return tr("Volume", "Volume", "Volumen");
-		case 2: return tr("Fast-forward volume", "Volume no avanço", "Volumen rápido");
-		case 3: return tr("Mute", "Silenciar", "Silenciar");
-		case 4: return tr("Normal speed", "Velocidade normal", "Velocidad normal");
-		case 5: return tr("Fast-forward speed", "Velocidade do avanço", "Velocidad rápida");
-		case 6: return tr("Slow-motion speed", "Velocidade lenta", "Velocidad lenta");
-		case 7: return tr("Sync to display", "Sincronizar com tela", "Sincronizar pantalla");
-		case 8: return tr("VSync timing", "Temporização VSync", "Temporización VSync");
-		case 9: return tr("Widescreen patches", "Patches widescreen", "Parches panorámicos");
-		case 10: return tr("No-interlace patches", "Patches sem entrelaçamento", "Parches sin entrelazado");
-		case 11: return tr("Cheats", "Trapaças", "Trucos");
-		case 17: return tr("Internal resolution", "Resolução interna", "Resolución interna");
-		case 18: return tr("Aspect ratio", "Proporção de tela", "Relación de aspecto");
-		case 19: return tr("VSync", "VSync", "VSync");
-		case 20: return tr("Texture filtering", "Filtro de texturas", "Filtro de texturas");
-		case 21: return tr("Display filtering", "Filtro de tela", "Filtro de pantalla");
-		case 22: return tr("Deinterlacing", "Desentrelaçamento", "Desentrelazado");
-		case 23: return tr("Anisotropic filtering", "Filtro anisotrópico", "Filtro anisotrópico");
-		case 24: return tr("Blending accuracy", "Precisão de mistura", "Precisión de mezcla");
-		case 25: return tr("Texture preload", "Pré-carregar texturas", "Precargar texturas");
-		case 26: return tr("FXAA", "FXAA", "FXAA");
-		case 27: return tr("Integer scaling", "Escala inteira", "Escala entera");
-		case 28: return tr("Anti-blur", "Reduzir borrão", "Reducir desenfoque");
-		case 29: return tr("Skip duplicate frames", "Pular quadros duplicados", "Omitir cuadros duplicados");
-		case 30: return tr("CAS sharpening", "Nitidez CAS", "Nitidez CAS");
-		case 31: return tr("CAS strength", "Intensidade CAS", "Intensidad CAS");
-		case 33: return tr("FPS", "FPS", "FPS");
-		case 34: return tr("Speed", "Velocidade", "Velocidad");
-		case 35: return tr("VPS", "VPS", "VPS");
-		case 36: return tr("Resolution", "Resolução", "Resolución");
-		case 37: return tr("CPU", "CPU", "CPU");
-		case 38: return tr("GPU", "GPU", "GPU");
-		case 39: return tr("Indicators", "Indicadores", "Indicadores");
-		case 40: return tr("Frame times", "Tempo dos quadros", "Tiempo de cuadros");
-		case 41: return tr("Version", "Versão", "Versión");
-		case 42: return tr("Hardware info", "Informações do hardware", "Información de hardware");
-		case 43: return tr("Controller inputs", "Comandos do controle", "Entradas del mando");
-			default: return tr("Back","Voltar","Volver");
-			}
-		};
-		const auto value_text = [&](unsigned id, int value) -> std::string {
-			switch(id) {
-			case 3: case 7: case 8: case 9: case 10: case 11: case 19: case 26: case 27: case 28: case 29: case 33: case 34: case 35: case 36: case 37: case 38: case 39: case 40: case 41: case 42: case 43: return value ? tr("On", "Ativado", "Activado") : tr("Off", "Desativado", "Desactivado");
-		case 1: case 2: return fmt::format("{}%", value);
-		case 4: case 5: case 6: return fmt::format("{}%", value);
-		case 17: return value>0 ? fmt::format("{}x", value) : tr("Unavailable","Indisponível","No disponible");
-		case 18: { const char* v[]={tr("Stretch","Esticar","Estirar"),tr("Original","Original","Original"),"4:3","16:9","10:7",tr("Auto (display)","Auto (tela)","Auto (pantalla)")}; return value>=0 && value<6 ? v[value] : "?"; }
-		case 20: { const char* v[]={"Nearest","Forced","PS2","Forced / sprites"}; return value>=0 && value<4 ? v[value] : "?"; }
-		case 21: { const char* v[]={tr("Off","Desativado","Desactivado"),tr("Smooth","Suave","Suave"),tr("Sharp","Nítido","Nítido")}; return value>=0 && value<3 ? v[value] : "?"; }
-		case 22: { const char* v[]={"Auto","Off","Weave TFF","Weave BFF","Bob TFF","Bob BFF","Blend TFF","Blend BFF","Adaptive TFF","Adaptive BFF"}; return value>=0 && value<10 ? v[value] : "?"; }
-		case 23: return value ? fmt::format("{}x",value) : tr("Off","Desativado","Desactivado");
-		case 24: { const char* v[]={"Minimum","Basic","Medium","High","Full","Maximum"}; return value>=0 && value<6 ? v[value] : "?"; }
-		case 25: { const char* v[]={tr("Off","Desativado","Desactivado"),tr("Partial","Parcial","Parcial"),tr("Full","Completo","Completo")}; return value>=0 && value<3 ? v[value] : "?"; }
-		case 30: { const char* v[]={tr("Off","Desativado","Desactivado"),tr("Sharpen","Nitidez","Nitidez"),tr("Sharpen + resize","Nitidez + escala","Nitidez + escala")}; return value>=0 && value<3 ? v[value] : "?"; }
-		case 31: return fmt::format("{}%",value);
-			default: return {};
-			}
-		};
-		std::vector<int> values;
-		{ std::lock_guard lock(s_embedded_menu_values_mutex); values = s_embedded_menu_values; }
-		const char* banks[]={tr("General","Geral","General"),tr("Graphics","Gráficos","Gráficos"),"OSD"};
-		for(unsigned k=0;k<3;++k){
-			const float bx=24.0f+k*217.0f;
-			draw->AddRectFilled(ImVec2(x+bx*scale,y+94*scale),ImVec2(x+(bx+208)*scale,y+132*scale),
-				k==bank?IM_COL32(48,58,70,255):IM_COL32(29,32,38,255),9*scale);
-			text(bx+16,103,banks[k],18,k==bank?IM_COL32(139,216,232,255):IM_COL32(173,184,198,255));
-		}
-		const unsigned first = selected < 6 ? 0 : std::min(selected-5, count-6);
-		for(unsigned i=first;i<std::min(first+6,count);++i)
-		{
-			const unsigned id=bank*16+i;
-			const float row_y=148.0f+(i-first)*54.0f;
-			row(row_y,i==selected);
-			draw->PushClipRect(ImVec2(x+40*scale,y+row_y*scale),ImVec2(x+442*scale,y+(row_y+48)*scale),true);
-			text(42,row_y+12,i?label(id):tr("Back","Voltar","Volver"),20);
-			draw->PopClipRect();
-			if(i && id<values.size()) {
-				const auto v=value_text(id,values[id]);
-				draw->PushClipRect(ImVec2(x+466*scale,y+row_y*scale),ImVec2(x+650*scale,y+(row_y+48)*scale),true);
-				text(470,row_y+13,v.c_str(),19,i==selected?IM_COL32(139,216,232,255):IM_COL32(205,210,220,255));
-				draw->PopClipRect();
-				if(i==selected){text(446,row_y+13,"<",18,IM_COL32(139,216,232,255));text(658,row_y+13,">",18,IM_COL32(139,216,232,255));}
-			}
-		}
-	}
-	else if(detail==1)
-	{
-		std::vector<std::string> details;
-		{ std::lock_guard lock(s_embedded_menu_values_mutex); details=s_embedded_game_details; }
-		const unsigned offset=(snapshot>>17)&32767u;
-		const unsigned start=std::min(offset, details.size()>6 ? static_cast<unsigned>(details.size()-6) : 0u);
-		draw->PushClipRect(ImVec2(x+20*scale,y+105*scale),ImVec2(x+680*scale,y+475*scale),true);
-		for(unsigned i=start;i<details.size() && i<start+6;++i)text(28,120+(i-start)*50.0f,details[i].c_str(),20);
-		draw->PopClipRect();
-	}
-	else if(detail)
-	{
-		text(24,90,tr("This page is not available in this core revision.","Esta página ainda não está disponível no motor.","Esta página no está disponible en este motor."),20);
-	}
-	else if (category < 6)
-	{
-		for (unsigned i = 0; i < lengths[category]; ++i)
-		{
-			const unsigned id = groups[category][i];
-			const float row_y = 112.0f + i * (lengths[category] > 6 ? 52.0f : 60.0f);
-			row(row_y,id==selected);
-			const char* label=category==0?categories[i]:labels[id];
-			// What each group holds, so saving a state or resetting is found without opening them all.
-			const char* contents[]={"",tr("States, backup, memory cards","Estados, backup, memory cards","Estados, copia, tarjetas"),
-				tr("Controllers, graphics, audio","Controles, gráficos, áudio","Mandos, gráficos, audio"),
-				tr("Name, serial, version","Nome, serial, versão","Nombre, serial, versión"),
-				tr("Reset, change or eject disc","Reiniciar, trocar ou ejetar disco","Reiniciar, cambiar o expulsar disco"),
-				tr("With or without a state","Com ou sem salvar estado","Con o sin guardar estado")};
-			if(category==0)text(326,row_y+14,contents[i],18,IM_COL32(173,184,198,255));
-			if(category==2){
-				if(id==11)label=tr("Graphics","Gráficos","Gráficos");
-				else if(id==1)label=tr("Audio and emulation","Áudio e emulação","Audio y emulación");
-				else if(id==2)label=tr("Performance indicators","Indicadores de desempenho","Indicadores de rendimiento");
-			}
-			text(42,row_y+11,label,22);
-			if((category==0&&id!=0)||(category==1&&id!=9)||(category==2&&(id==11||id==1||id==2||id==14||id==15)))
-				text(650,row_y+12,">",20,id==selected?IM_COL32(139,216,232,255):IM_COL32(173,184,198,255));
-		}
-	}
-	text(28, 478, notices[notice], 17, IM_COL32(220, 225, 235, 255));
-	if(quick)
-		text(28, 505,tr("Changes are kept for this game","As mudanças ficam salvas para este jogo","Los cambios quedan guardados para este juego"),16,IM_COL32(139,216,232,255));
-	draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
-	text(28, 537, quick?tr("LB/RB Tabs    Left/Right Adjust    B Back","LB/RB Abas    Esquerda/Direita Ajustar    B Voltar","LB/RB Pestañas    Izq./Der. Ajustar    B Volver"):
-		tr("A Select    B Back    D-pad Navigate","A Selecionar    B Voltar    Direcional Navegar","A Seleccionar    B Volver    Cruceta Navegar"),17,IM_COL32(173,184,198,255));
+	if (s_embedded_menu_image)
+		ImGui::GetForegroundDrawList()->AddImage(reinterpret_cast<ImTextureID>(s_embedded_menu_image->GetNativeHandle()),
+			ImVec2(0.0f, 0.0f), ImGui::GetIO().DisplaySize);
 }
 #endif
 

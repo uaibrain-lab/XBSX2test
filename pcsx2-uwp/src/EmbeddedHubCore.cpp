@@ -21,6 +21,7 @@
 #include "Ps2DiscIdentity.h"
 #include "pcsx2/ImGui/ImGuiManager.h"
 #include "pcsx2/MTGS.h"
+#include "pcsx2/SaveState.h"
 #include "pcsx2/GS/GS.h"
 #include "pcsx2/SIO/Sio.h"
 #include "pcsx2/SIO/Memcard/MemoryCardFile.h"
@@ -53,6 +54,60 @@ std::atomic<bool> s_save_on_exit{true};
 std::atomic<int> s_menu_result{UAIBRAIN_PS2_MENU_IDLE};
 // CPU thread publishes only acknowledged changes.
 std::atomic<int> s_menu_adjusted_value{-1};
+// What the host's menu shows. Written by the CPU thread, read by the host's.
+struct MenuPicture { u32 width=0,height=0; std::vector<u32> pixels; };
+struct MenuState { bool used=false; s64 modified=0; MenuPicture picture; };
+std::mutex s_menu_data_mutex;
+std::vector<int> s_menu_values;
+std::vector<std::string> s_menu_details;
+std::string s_menu_error;
+MenuPicture s_menu_frame;
+std::array<MenuState,21> s_menu_states;
+void forget_menu_data(){
+ std::lock_guard lock(s_menu_data_mutex);
+ s_menu_values.clear();s_menu_details.clear();s_menu_error.clear();
+ s_menu_frame={};s_menu_states={};
+}
+void set_menu_error(std::string reason){
+ std::lock_guard lock(s_menu_data_mutex);
+ s_menu_error=std::move(reason);
+}
+// The paused game behind the menu, with its aspect ratio and bars as on the screen.
+void capture_menu_frame(){
+ MenuPicture frame;
+ if(!MTGS::IsOpen() || !MTGS::SaveMemorySnapshot(1280,720,true,false,&frame.width,&frame.height,&frame.pixels))frame={};
+ std::lock_guard lock(s_menu_data_mutex);
+ s_menu_frame=std::move(frame);
+}
+bool list_states(){
+ if(!VMManager::HasValidVM())return false;
+ const std::string serial=VMManager::GetDiscSerial();
+ const u32 crc=VMManager::GetDiscCRC();
+ std::array<MenuState,21> states;
+ for(u32 i=0;i<states.size();++i){
+  const std::string path=VMManager::GetSaveStateFileName(serial.c_str(),crc,i==0?-1:static_cast<s32>(i>10?i-10:i),i>10);
+  FILESYSTEM_STAT_DATA sd;
+  if(path.empty() || !FileSystem::StatFile(path.c_str(),&sd))continue;
+  auto& state=states[i];
+  state.used=true;
+  state.modified=static_cast<s64>(sd.ModificationTime);
+  auto& picture=state.picture;
+  if(!SaveState_ReadScreenshot(path,&picture.width,&picture.height,&picture.pixels) ||
+     picture.pixels.size()<static_cast<size_t>(picture.width)*picture.height)picture={}; // Still listed by its date.
+ }
+ std::lock_guard lock(s_menu_data_mutex);
+ s_menu_states=std::move(states);
+ return true;
+}
+// Caller holds the mutex.
+int copy_picture(const MenuPicture& picture,uint32_t* width,uint32_t* height,uint8_t* rgba,uint32_t capacity){
+ const size_t pixels=static_cast<size_t>(picture.width)*picture.height;
+ *width=picture.width;*height=picture.height;
+ if(!rgba)return 1;
+ if(!pixels || picture.pixels.size()<pixels || capacity<pixels*4)return 0;
+ std::memcpy(rgba,picture.pixels.data(),pixels*4);
+ return 1;
+}
 // A failed C ABI callback must not unwind into the Hub's different runtime.
 // Keep the VM unavailable until a fresh app launch can rebuild host state.
 std::atomic<bool> s_bridge_faulted{false};
@@ -164,7 +219,7 @@ UaiBrainPs2BootResultV2 boot_disc(const wchar_t* game,
  }
  s_exit_after_boot.store(false,std::memory_order_release);
  s_menu_result.store(UAIBRAIN_PS2_MENU_IDLE,std::memory_order_release);
- ImGuiManager::SetEmbeddedMenuSnapshot(0);
+ forget_menu_data();
  s_boot_queued.store(true,std::memory_order_release);
  try {
   g_emu_thread->startVM(std::move(params));
@@ -328,7 +383,9 @@ void publish_menu_values(){
   "Version: "+VMManager::GetDiscVersion(),
   "Disc: "+std::string(Path::GetFileName(VMManager::GetDiscPath())), 
  };
- ImGuiManager::SetEmbeddedMenuValues(std::move(values),std::move(details));
+ std::lock_guard lock(s_menu_data_mutex);
+ s_menu_values=std::move(values);
+ s_menu_details=std::move(details);
 }
 int adjust_quick(int argument){
  s_menu_adjusted_value.store(-1,std::memory_order_release);
@@ -480,9 +537,7 @@ int uaibrain_ps2_core_release_v2(void){
   }
   // CPUThreadShutdown joins save writers and GS before reporting completion.
   AraraAchievementMemory::Clear();
-  ImGuiManager::SetEmbeddedMenuSnapshot(0);
-  ImGuiManager::SetEmbeddedMapping(0,{});
-  ImGuiManager::SetEmbeddedStatesView(0);
+  forget_menu_data();
   s_menu_result.store(UAIBRAIN_PS2_MENU_IDLE,std::memory_order_release);
   s_window_bound=false;
   s_attached.store(false,std::memory_order_release);
@@ -511,6 +566,7 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
     if(state!=VMState::Running && state!=VMState::Paused)return UAIBRAIN_PS2_MENU_FAILED;
     const bool pause=command==UAIBRAIN_PS2_MENU_PAUSE;
     if((state==VMState::Paused)!=pause)VMManager::SetPaused(pause);
+    if(pause)capture_menu_frame();
     return VMManager::GetState()==(pause?VMState::Paused:VMState::Running)
       ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
    }
@@ -518,14 +574,14 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
    switch(command){
     case UAIBRAIN_PS2_MENU_SAVE_SLOT:{
      bool failed=false;
-     ImGuiManager::SetEmbeddedMenuError({});
+     set_menu_error({});
      // Synchronous compression on CPU thread: success means the native write returned.
      VMManager::WaitForSaveStateFlush();
      VMManager::SaveStateToSlot(slot,false,[&failed](const std::string& reason){
       failed=true;
-      ImGuiManager::SetEmbeddedMenuError(reason);
+      set_menu_error(reason);
      });
-     ImGuiManager::ListEmbeddedStates(); // Also after a failure: the previous state may have become the backup.
+     list_states(); // Also after a failure: the previous state may have become the backup.
      return failed?UAIBRAIN_PS2_MENU_FAILED:UAIBRAIN_PS2_MENU_SUCCEEDED;
     }
     case UAIBRAIN_PS2_MENU_LOAD_SLOT:
@@ -535,13 +591,13 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
      Error error;
      // The native name for a negative slot is the state saved on exit.
      const bool loaded=VMManager::LoadStateFromSlot(slot?slot:-1,command==UAIBRAIN_PS2_MENU_LOAD_BACKUP,&error);
-     ImGuiManager::SetEmbeddedMenuError(loaded?std::string():error.GetDescription());
+     set_menu_error(loaded?std::string():error.GetDescription());
      return loaded?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     }
     case UAIBRAIN_PS2_MENU_LIST_STATES:
      VMManager::WaitForSaveStateFlush();
-     ImGuiManager::SetEmbeddedMenuError({});
-     return ImGuiManager::ListEmbeddedStates()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+     set_menu_error({});
+     return list_states()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     case UAIBRAIN_PS2_MENU_RESET:
      return VMManager::RequestReset()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     case UAIBRAIN_PS2_MENU_TOGGLE_LIMITER:
@@ -558,7 +614,11 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
      return MTGS::IsOpen() && GSIsHardwareRenderer()!=previous_hardware
        ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     }
-    case UAIBRAIN_PS2_MENU_ADJUST_SETTING:return adjust_quick(slot);
+    case UAIBRAIN_PS2_MENU_ADJUST_SETTING:{
+     const int outcome=adjust_quick(slot);
+     capture_menu_frame(); // The shape of the picture may be what changed.
+     return outcome;
+    }
     case UAIBRAIN_PS2_MENU_SWAP_CARDS:{
      if(MemcardBusy::IsBusy() || !EmuConfig.Mcd[0].Enabled || !EmuConfig.Mcd[1].Enabled)return UAIBRAIN_PS2_MENU_FAILED;
      const auto first=EmuConfig.Mcd[0].Filename, second=EmuConfig.Mcd[1].Filename;
@@ -616,18 +676,6 @@ int uaibrain_ps2_core_menu_paused_v2(void){
  return state==VMState::Paused?1:state==VMState::Running?0:-1;
 }
 
-int uaibrain_ps2_core_menu_overlay_v2(uint32_t snapshot){
- try {
-  if(!ui_thread() || !ready())return 0;
-  const bool changed=ImGuiManager::SetEmbeddedMenuSnapshot(snapshot);
-  if(changed && VMManager::GetState()==VMState::Paused)
-   g_emu_thread->queueEmbeddedCommand([](){
-    if(VMManager::GetState()==VMState::Paused && MTGS::IsOpen())MTGS::PresentCurrentFrame();
-   });
-  return 1;
- } catch(...) {return 0;}
-}
-
 int uaibrain_ps2_core_menu_disc_v2(const wchar_t* absolute_disc_path){
  try {
   if(!ui_thread() || !ready())return 0;
@@ -651,43 +699,68 @@ int uaibrain_ps2_core_menu_exit_save_v2(int save_state){
  } catch(...) {return 0;}
 }
 
-int uaibrain_ps2_core_menu_mapping_v1(uint32_t state,const signed char* inputs,uint32_t count){
- try {
-  if(!ui_thread() || !ready() || ((state&1u) && (!inputs || count!=24)))return 0;
-  std::array<signed char,24> copy;
-  copy.fill(-1);
-  if(state&1u)std::copy_n(inputs,copy.size(),copy.begin());
-  if(ImGuiManager::SetEmbeddedMapping(state,copy) && VMManager::GetState()==VMState::Paused)
-   g_emu_thread->queueEmbeddedCommand([](){
-    if(VMManager::GetState()==VMState::Paused && MTGS::IsOpen())MTGS::PresentCurrentFrame();
-   });
-  return 1;
- } catch(...) {return 0;}
-}
-
-int uaibrain_ps2_core_menu_states_view_v1(uint32_t view){
+int uaibrain_ps2_core_menu_image_v1(const uint8_t* rgba,uint32_t width,uint32_t height){
  try {
   if(!ui_thread() || !ready())return 0;
-  if(ImGuiManager::SetEmbeddedStatesView(view) && VMManager::HasValidVM())
-   g_emu_thread->queueEmbeddedCommand([hide=view==0](){
-    if(!MTGS::IsOpen())return;
-    if(hide)ImGuiManager::ClearEmbeddedStates();
-    if(VMManager::GetState()==VMState::Paused)MTGS::PresentCurrentFrame();
-   });
-  return 1;
+  const bool show=width && height;
+  if(show && (!rgba || width>4096 || height>4096))return 0;
+  std::vector<u32> pixels(show?static_cast<size_t>(width)*height:0);
+  if(show)std::memcpy(pixels.data(),rgba,pixels.size()*4);
+  return g_emu_thread->queueEmbeddedCommand([width=show?width:0u,height=show?height:0u,pixels=std::move(pixels)]()mutable{
+   if(!MTGS::IsOpen())return;
+   MTGS::RunOnGSThread([width,height,pixels=std::move(pixels)](){ImGuiManager::SetEmbeddedMenuImage(width,height,pixels);});
+   if(VMManager::GetState()==VMState::Paused)MTGS::PresentCurrentFrame();
+  })?1:0;
  } catch(...) {return 0;}
 }
 
-uint32_t uaibrain_ps2_core_menu_states_used_v1(void){
- return ImGuiManager::EmbeddedStatesUsed();
+int uaibrain_ps2_core_menu_values_v1(int* output,uint32_t capacity){
+ try {
+  if(!output)return 0;
+  std::lock_guard lock(s_menu_data_mutex);
+  const size_t count=std::min<size_t>(s_menu_values.size(),capacity);
+  std::copy_n(s_menu_values.begin(),count,output);
+  return static_cast<int>(count);
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_details_v1(char* output,uint32_t capacity){
+ try {
+  if(!output)return 0;
+  std::lock_guard lock(s_menu_data_mutex);
+  std::string lines;
+  for(const auto& line:s_menu_details){if(!lines.empty())lines+='\n';lines+=line;}
+  if(lines.size()>=capacity)return 0;
+  std::memcpy(output,lines.c_str(),lines.size()+1);
+  return static_cast<int>(lines.size());
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_frame_v1(uint32_t* width,uint32_t* height,uint8_t* rgba,uint32_t capacity){
+ try {
+  if(!width || !height)return 0;
+  std::lock_guard lock(s_menu_data_mutex);
+  return copy_picture(s_menu_frame,width,height,rgba,capacity);
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_state_v1(uint32_t index,int64_t* modified,uint32_t* width,uint32_t* height,uint8_t* rgba,uint32_t capacity){
+ try {
+  if(!modified || !width || !height || index>=s_menu_states.size())return 0;
+  std::lock_guard lock(s_menu_data_mutex);
+  const auto& state=s_menu_states[index];
+  if(!state.used)return 0;
+  *modified=state.modified;
+  return copy_picture(state.picture,width,height,rgba,capacity);
+ } catch(...) {return 0;}
 }
 
 int uaibrain_ps2_core_menu_error_v1(char* output,uint32_t capacity){
  try {
   if(!output || !capacity)return 0;
-  const std::string reason=ImGuiManager::EmbeddedMenuError();
-  const size_t length=std::min<size_t>(reason.size(),capacity-1);
-  std::memcpy(output,reason.data(),length);
+  std::lock_guard lock(s_menu_data_mutex);
+  const size_t length=std::min<size_t>(s_menu_error.size(),capacity-1);
+  std::memcpy(output,s_menu_error.data(),length);
   output[length]='\0';
   return static_cast<int>(length);
  } catch(...) {return 0;}

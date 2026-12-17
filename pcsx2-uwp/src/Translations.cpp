@@ -317,7 +317,8 @@ namespace FontNames
 	static constexpr FontLoadInfo Hebrew[] = {{"NotoSansHebrew-Regular.ttf"}, {"Segoeui.ttf"}};
 	static constexpr FontLoadInfo Japanese[] = {{"NotoSansJP-Regular.ttf"}, {"YuGothR.ttc"}, {"Meiryo.ttc"}};
 	static constexpr FontLoadInfo Korean[] = {{"NotoSansKR-Regular.ttf"}, {"Malgun.ttf"}};
-	static constexpr FontLoadInfo Latin[] = {{"Roboto-Regular.ttf"}};
+	// Inside Arara, the app's own typeface, from its package.
+	static constexpr FontLoadInfo Latin[] = {{"..\\..\\Assets\\Fonts\\Inter-Medium.ttf"}, {"Roboto-Regular.ttf"}};
 } // namespace FontNames
 
 static constexpr std::span<const FontLoadInfo> GetFontNames(FontScript script)

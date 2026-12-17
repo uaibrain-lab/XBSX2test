@@ -1408,6 +1408,11 @@ bool SDLInputSource::OpenDevice(SDL_JoystickID index, bool is_gamepad)
 		}
 	}
 
+#ifdef WINRT_XBOX
+	// The bindings are by number, and a controller that turns off and on may come back with another:
+	// it takes the first free one, so the only controller is always the first.
+	player_id = GetFreePlayerId();
+#endif
 	if (player_id < 0 || GetControllerDataForPlayerId(player_id) != m_controllers.end())
 	{
 		const int free_player_id = GetFreePlayerId();
