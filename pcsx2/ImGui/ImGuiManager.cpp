@@ -1072,6 +1072,19 @@ bool ImGuiManager::SetEmbeddedMenuSnapshot(u32 snapshot)
 	return s_embedded_menu_snapshot.exchange(snapshot, std::memory_order_acq_rel) != snapshot;
 }
 
+static std::mutex s_embedded_mapping_mutex;
+static u32 s_embedded_mapping{0};
+static std::array<signed char, 24> s_embedded_mapping_inputs{};
+
+bool ImGuiManager::SetEmbeddedMapping(u32 state, const std::array<signed char, 24>& inputs)
+{
+	std::lock_guard lock(s_embedded_mapping_mutex);
+	const bool changed = s_embedded_mapping != state || s_embedded_mapping_inputs != inputs;
+	s_embedded_mapping = state;
+	s_embedded_mapping_inputs = inputs;
+	return changed;
+}
+
 // Draw only; controller events and commands belong to the Arara host.
 static void DrawEmbeddedMenu()
 {
@@ -1100,10 +1113,10 @@ static void DrawEmbeddedMenu()
 		tr("Graphics and audio", "Gráficos e áudio", "Gráficos y audio"),
 		tr("Eject disc", "Ejetar disco", "Expulsar disco"),
 		tr("Game properties", "Propriedades do jogo", "Propiedades del juego"),
-		tr("Achievements", "Conquistas", "Logros"), tr("Leaderboards", "Classificações", "Clasificaciones")
+		tr("Map controller 1", "Mapear controle 1", "Asignar mando 1"), tr("Map controller 2", "Mapear controle 2", "Asignar mando 2")
 	};
-	const unsigned groups[6][6] = {{0,1,11,13,3,5},{1,2,10,9},{11,1,2,7,8},{13},{3,4,12},{5,6}};
-	const unsigned lengths[] = {6,4,5,1,3,2};
+	const unsigned groups[6][7] = {{0,1,11,13,3,5},{1,2,10,9},{11,1,2,14,15,7,8},{13},{3,4,12},{5,6}};
+	const unsigned lengths[] = {6,4,7,1,3,2};
 	const char* categories[] = {labels[0], tr("Saves", "Salvamentos", "Guardados"),
 		tr("Settings", "Configurações", "Configuración"), tr("Game information", "Informações do jogo", "Información del juego"),
 		tr("System", "Sistema", "Sistema"), tr("Exit", "Sair", "Salir")};
@@ -1136,6 +1149,64 @@ static void DrawEmbeddedMenu()
 		draw->AddText(s_standard_font, size * scale, ImVec2(x + dx * scale, y + dy * scale), color, label);
 	};
 	text(28, 18, "ARARA", 28);
+	u32 mapping;
+	std::array<signed char, 24> mapped;
+	{
+		std::lock_guard lock(s_embedded_mapping_mutex);
+		mapping = s_embedded_mapping;
+		mapped = s_embedded_mapping_inputs;
+	}
+	if (mapping & 1u)
+	{
+		// PS2 buttons and the physical inputs, both in the order the Arara frontend stores them.
+		const char* const buttons[24] = {tr("Cross","Cruz","Cruz"),tr("Circle","Círculo","Círculo"),tr("Square","Quadrado","Cuadrado"),tr("Triangle","Triângulo","Triángulo"),
+			"L1","R1","L2","R2","L3","R3","Select","Start",
+			tr("D-pad up","Direcional cima","Cruceta arriba"),tr("D-pad down","Direcional baixo","Cruceta abajo"),tr("D-pad left","Direcional esq.","Cruceta izq."),tr("D-pad right","Direcional dir.","Cruceta der."),
+			tr("Left stick up","Analógico E cima","Stick izq. arriba"),tr("Left stick down","Analógico E baixo","Stick izq. abajo"),tr("Left stick left","Analógico E esq.","Stick izq. izq."),tr("Left stick right","Analógico E dir.","Stick izq. der."),
+			tr("Right stick up","Analógico D cima","Stick der. arriba"),tr("Right stick down","Analógico D baixo","Stick der. abajo"),tr("Right stick left","Analógico D esq.","Stick der. izq."),tr("Right stick right","Analógico D dir.","Stick der. der.")};
+		const char* const physical[24] = {"A","B","X","Y","LB","RB","LT","RT","LS","RS","View","Menu",
+			tr("D-pad up","Dir. cima","Cruz arr."),tr("D-pad down","Dir. baixo","Cruz abj."),tr("D-pad left","Dir. esq.","Cruz izq."),tr("D-pad right","Dir. dir.","Cruz der."),
+			tr("LS up","LS cima","LS arr."),tr("LS down","LS baixo","LS abj."),tr("LS left","LS esq.","LS izq."),tr("LS right","LS dir.","LS der."),
+			tr("RS up","RS cima","RS arr."),tr("RS down","RS baixo","RS abj."),tr("RS left","RS esq.","RS izq."),tr("RS right","RS dir.","RS der.")};
+		const unsigned port = (mapping >> 1) & 7u, step = (mapping >> 4) & 31u, view = (mapping >> 9) & 7u, last = (mapping >> 14) & 31u;
+		const u32 accent = IM_COL32(139,216,232,255), muted = IM_COL32(173,184,198,255);
+		const auto title = fmt::format("{} {}", tr("Map controller","Mapear controle","Asignar mando"), port);
+		text(28, 55, title.c_str(), 20, muted);
+		const auto progress = fmt::format("{} / 24", std::min(step + 1, 24u));
+		draw->AddRectFilled(ImVec2(x+28*scale,y+90*scale),ImVec2(x+672*scale,y+96*scale),IM_COL32(29,32,38,255),3*scale);
+		if (step)
+			draw->AddRectFilled(ImVec2(x+28*scale,y+90*scale),ImVec2(x+(28+644*std::min(step,24u)/24.0f)*scale,y+96*scale),accent,3*scale);
+		if (view >= 3)
+		{
+			for (unsigned i = 0; i < 24; ++i)
+			{
+				const float cx = 28.0f + (i / 8) * 216.0f, cy = 110.0f + (i % 8) * 50.0f;
+				draw->AddRectFilled(ImVec2(x+cx*scale,y+cy*scale),ImVec2(x+(cx+208)*scale,y+(cy+44)*scale),IM_COL32(29,32,38,255),8*scale);
+				text(cx+10, cy+3, buttons[i], 17);
+				text(cx+10, cy+23, mapped[i] >= 0 && mapped[i] < 24 ? physical[mapped[i]] : "-", 16, accent);
+			}
+		}
+		else
+		{
+			text(560, 26+29, progress.c_str(), 20, accent);
+			const unsigned now = std::min(step, 23u);
+			text(60, 170, tr("PS2 button","Botão do PS2","Botón de PS2"), 18, muted);
+			text(60, 200, buttons[now], 44);
+			text(60, 290, (mapping & (1u<<13)) ? tr("Use one input at a time.","Use uma entrada por vez.","Usa un botón a la vez.") :
+				(mapping & (1u<<12)) ? tr("Already used. Try another.","Botão já usado. Tente outro.","Botón ya usado. Prueba otro.") :
+				view == 1 ? tr("Press the button you want","Pressione o botão que você quer","Pulsa el botón que quieras") :
+				view == 2 ? tr("Recorded. Release it","Registrado. Solte o botão","Registrado. Suelta el botón") :
+				tr("Release all buttons","Solte os botões","Suelta los botones"), 24, accent);
+			if (last < 24)
+				text(60, 330, physical[last], 30);
+			if (step == 0)
+				text(60, 400, tr("The controller that presses first is the one being mapped.","O controle que apertar primeiro é o que será mapeado.","El mando que pulse primero es el que se asigna."), 18, muted);
+		}
+		draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
+		text(28, 537, view >= 3 ? tr("A Save    X Redo last    B Discard","A Salvar    X Refazer o último    B Descartar","A Guardar    X Repetir el último    B Descartar") :
+			tr("Menu + View Cancel","Menu + View Cancelar","Menu + View Cancelar"), 17, muted);
+		return;
+	}
 	text(28, 55, quick||(!detail&&category==2)?tr("Settings", "Configurações", "Configuración"):tr("Pause menu", "Menu de pausa", "Menú de pausa"), 20, IM_COL32(173,184,198,255));
 	text(500, 26, "PlayStation 2", 19, IM_COL32(139,216,232,255));
 	if (quick)
@@ -1248,12 +1319,12 @@ static void DrawEmbeddedMenu()
 		for (unsigned i = 0; i < lengths[category]; ++i)
 		{
 			const unsigned id = groups[category][i];
-			const float row_y = 112.0f + i * 60.0f;
+			const float row_y = 112.0f + i * (lengths[category] > 6 ? 52.0f : 60.0f);
 			row(row_y,id==selected);
 			const char* label=category==0?categories[i]:labels[id];
 			// What each group holds, so saving a state or resetting is found without opening them all.
 			const char* contents[]={"",tr("States, backup, memory cards","Estados, backup, memory cards","Estados, copia, tarjetas"),
-				tr("Graphics, audio, speed","Gráficos, áudio, velocidade","Gráficos, audio, velocidad"),
+				tr("Controllers, graphics, audio","Controles, gráficos, áudio","Mandos, gráficos, audio"),
 				tr("Name, serial, version","Nome, serial, versão","Nombre, serial, versión"),
 				tr("Reset, change or eject disc","Reiniciar, trocar ou ejetar disco","Reiniciar, cambiar o expulsar disco"),
 				tr("With or without a state","Com ou sem salvar estado","Con o sin guardar estado")};
@@ -1264,7 +1335,7 @@ static void DrawEmbeddedMenu()
 				else if(id==2)label=tr("Performance indicators","Indicadores de desempenho","Indicadores de rendimiento");
 			}
 			text(42,row_y+11,label,22);
-			if((category==0&&id!=0)||(category==2&&(id==11||id==1||id==2)))
+			if((category==0&&id!=0)||(category==2&&(id==11||id==1||id==2||id==14||id==15)))
 				text(650,row_y+12,">",20,id==selected?IM_COL32(139,216,232,255):IM_COL32(173,184,198,255));
 			if (category == 1 && (id == 1 || id == 2 || id == 10))
 			{

@@ -9,6 +9,7 @@
 #include "common/WindowInfo.h"
 #include "pcsx2/Host.h"
 
+#include <array>
 #include <atomic>
 struct IDXGISwapChain1;
 #include <memory>
@@ -133,4 +134,6 @@ namespace UWPHost
 
 	/// Stops the CPU thread and releases the render window.
 	bool Shutdown();
+	/// inputs[i]: the physical input of PS2 button i in the Arara frontend's order, 24 = none, -1 = as it is.
+	void SetHubPadBindings(SettingsInterface& si, u32 pad, const std::array<int, 24>& inputs);
 } // namespace UWPHost

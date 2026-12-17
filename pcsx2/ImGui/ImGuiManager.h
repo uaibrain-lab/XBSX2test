@@ -5,6 +5,7 @@
 
 #include "common/Pcsx2Defs.h"
 
+#include <array>
 #include <span>
 #include <string>
 #include <vector>
@@ -61,6 +62,7 @@ namespace ImGuiManager
 #ifdef WINRT_XBOX
 	// UI thread publishes the snapshot; only the GS thread draws it.
 	bool SetEmbeddedMenuSnapshot(u32 snapshot);
+	bool SetEmbeddedMapping(u32 state, const std::array<signed char, 24>& inputs);
 	// CPU thread publishes effective native values and game details as one snapshot.
 	void SetEmbeddedMenuValues(std::vector<int> values, std::vector<std::string> details);
 #endif

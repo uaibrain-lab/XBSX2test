@@ -101,6 +101,14 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_overlay_v2(uint32_t snapshot)
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_disc_v2(const wchar_t* absolute_disc_path);
 // Set the explicit exit preference while paused; request_exit still performs shutdown.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_exit_save_v2(int save_state);
+// Controller mapping over the paused game: the engine draws, the host owns the sequence and reads the pads.
+// state: bit 0 visible; 1..3 port; 4..8 step 0..24; 9..11 view (0 release the inputs, 1 press the input,
+// 2 recorded, 3 review, 4 release to leave the review); 12 already used; 13 more than one input;
+// 14..18 input just recorded (31 none). inputs: count==24 physical inputs, -1 = not yet. Zero state hides.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_mapping_v1(uint32_t state, const signed char* inputs, uint32_t count);
+// Same pending/result protocol, VM paused. Connects the DualShock 2 of port 1 or 2 and gives it
+// the 24 physical inputs (0..23, 24 = none) for the running session. The host stores them.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_bind_pad_v1(int port, const signed char* inputs, uint32_t count);
 // Create an exclusively owned sparse HDD image in the host library's LocalFolder.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_create_hdd_v2(const wchar_t* filename, unsigned gib);
 // Library-only card operations; no overwrite, no active VM.

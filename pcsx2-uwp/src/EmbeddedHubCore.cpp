@@ -481,6 +481,7 @@ int uaibrain_ps2_core_release_v2(void){
   // CPUThreadShutdown joins save writers and GS before reporting completion.
   AraraAchievementMemory::Clear();
   ImGuiManager::SetEmbeddedMenuSnapshot(0);
+  ImGuiManager::SetEmbeddedMapping(0,{});
   s_menu_result.store(UAIBRAIN_PS2_MENU_IDLE,std::memory_order_release);
   s_window_bound=false;
   s_attached.store(false,std::memory_order_release);
@@ -634,6 +635,43 @@ int uaibrain_ps2_core_menu_exit_save_v2(int save_state){
      s_menu_result.load(std::memory_order_acquire)==UAIBRAIN_PS2_MENU_PENDING)return 0;
   s_save_on_exit.store(save_state!=0,std::memory_order_release);
   return 1;
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_mapping_v1(uint32_t state,const signed char* inputs,uint32_t count){
+ try {
+  if(!ui_thread() || !ready() || ((state&1u) && (!inputs || count!=24)))return 0;
+  std::array<signed char,24> copy;
+  copy.fill(-1);
+  if(state&1u)std::copy_n(inputs,copy.size(),copy.begin());
+  if(ImGuiManager::SetEmbeddedMapping(state,copy) && VMManager::GetState()==VMState::Paused)
+   g_emu_thread->queueEmbeddedCommand([](){
+    if(VMManager::GetState()==VMState::Paused && MTGS::IsOpen())MTGS::PresentCurrentFrame();
+   });
+  return 1;
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_bind_pad_v1(int port,const signed char* inputs,uint32_t count){
+ try {
+  if(!ui_thread() || !ready() || port<1 || port>2 || !inputs || count!=24)return 0;
+  std::array<int,24> wanted;
+  for(size_t i=0;i<wanted.size();++i){
+   if(inputs[i]<0 || inputs[i]>24)return 0;
+   wanted[i]=inputs[i];
+  }
+  return submit_menu([port,wanted]()->int{
+   if(VMManager::GetState()!=VMState::Paused)return UAIBRAIN_PS2_MENU_FAILED;
+   {
+    auto lock=Host::GetSettingsLock();
+    auto* base=Host::Internal::GetBaseSettingsLayer();
+    if(!base)return UAIBRAIN_PS2_MENU_FAILED;
+    base->SetStringValue(port==1?"Pad1":"Pad2","Type","DualShock2");
+    UWPHost::SetHubPadBindings(*base,static_cast<u32>(port-1),wanted);
+   }
+   VMManager::ApplySettings(); // Pads, sources and bindings are all read again.
+   return UAIBRAIN_PS2_MENU_SUCCEEDED;
+  })?1:0;
  } catch(...) {return 0;}
 }
 

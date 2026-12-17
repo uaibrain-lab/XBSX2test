@@ -914,6 +914,28 @@ void Host::OnCaptureStopped()
 {
 }
 
+// The order the Arara frontend stores a controller in: PS2 button i, and the physical input numbered the same.
+static constexpr const char* s_hub_pad_keys[] = {"Cross","Circle","Square","Triangle","L1","R1","L2","R2","L3","R3","Select","Start","Up","Down","Left","Right","LUp","LDown","LLeft","LRight","RUp","RDown","RLeft","RRight"};
+static constexpr const char* s_hub_sdl_bindings[] = {"FaceSouth","FaceEast","FaceWest","FaceNorth","LeftShoulder","RightShoulder","+LeftTrigger","+RightTrigger","LeftStick","RightStick","Back","Start","DPadUp","DPadDown","DPadLeft","DPadRight","-LeftY","+LeftY","-LeftX","+LeftX","-RightY","+RightY","-RightX","+RightX"};
+static constexpr const char* s_hub_xinput_bindings[] = {"A","B","X","Y","LeftShoulder","RightShoulder","+LeftTrigger","+RightTrigger","LeftStick","RightStick","Back","Start","DPadUp","DPadDown","DPadLeft","DPadRight","-LeftY","+LeftY","-LeftX","+LeftX","-RightY","+RightY","-RightX","+RightX"};
+static_assert(std::size(s_hub_pad_keys) == 24 && std::size(s_hub_sdl_bindings) == 24 && std::size(s_hub_xinput_bindings) == 24);
+
+// inputs[i]: the physical input of PS2 button i, 24 = none, -1 = leave as it is. The caller holds the settings lock.
+void UWPHost::SetHubPadBindings(SettingsInterface& si, u32 pad, const std::array<int, 24>& inputs)
+{
+	const bool use_xinput = si.GetStringValue("InputSources", "PreferredControllerSource", "SDL") == "XInput";
+	const std::string section = Pad::GetConfigSection(pad);
+	const std::string prefix = fmt::format("{}-{}/", use_xinput ? "XInput" : "SDL", pad);
+	for (size_t i = 0; i < inputs.size(); i++)
+	{
+		if (inputs[i] < 0 || inputs[i] > 24)
+			continue;
+		const std::string value = inputs[i] == 24 ? std::string() :
+			prefix + (use_xinput ? s_hub_xinput_bindings[inputs[i]] : s_hub_sdl_bindings[inputs[i]]);
+		si.SetStringValue(section.c_str(), s_hub_pad_keys[i], value.c_str());
+	}
+}
+
 bool UWPHost::InitializeConfig()
 {
 	s_config_initialized = false;
@@ -1284,10 +1306,9 @@ bool UWPHost::InitializeConfig()
 			apply_bool("Saves", "SaveOnShutdown", "EmuCore", "SaveStateOnShutdown");
 			apply_bool("Controls", "Multitap1", "Pad", "MultitapPort1");
 			apply_bool("Controls", "Multitap2", "Pad", "MultitapPort2");
-			const char* pad_keys[] = {"Cross","Circle","Square","Triangle","L1","R1","L2","R2","L3","R3","Select","Start","Up","Down","Left","Right","LUp","LDown","LLeft","LRight","RUp","RDown","RLeft","RRight"};
-			const char* sdl_bindings[] = {"FaceSouth","FaceEast","FaceWest","FaceNorth","LeftShoulder","RightShoulder","+LeftTrigger","+RightTrigger","LeftStick","RightStick","Back","Start","DPadUp","DPadDown","DPadLeft","DPadRight","-LeftY","+LeftY","-LeftX","+LeftX","-RightY","+RightY","-RightX","+RightX"};
-			const char* xinput_bindings[] = {"A","B","X","Y","LeftShoulder","RightShoulder","+LeftTrigger","+RightTrigger","LeftStick","RightStick","Back","Start","DPadUp","DPadDown","DPadLeft","DPadRight","-LeftY","+LeftY","-LeftX","+LeftX","-RightY","+RightY","-RightX","+RightX"};
-			static_assert(std::size(pad_keys) == std::size(sdl_bindings) && std::size(pad_keys) == std::size(xinput_bindings));
+			const auto& pad_keys = s_hub_pad_keys;
+			const auto& sdl_bindings = s_hub_sdl_bindings;
+			const auto& xinput_bindings = s_hub_xinput_bindings;
 			const bool use_xinput = s_base_settings_interface->GetStringValue("InputSources", "PreferredControllerSource", "SDL") == "XInput";
 			const bool source_enabled = s_base_settings_interface->GetBoolValue("InputSources", use_xinput ? "XInput" : "SDL", !use_xinput);
 			for (unsigned pad=0; pad<8; ++pad) {
@@ -1305,16 +1326,18 @@ bool UWPHost::InitializeConfig()
 				}
 				if(!source_enabled || s_base_settings_interface->GetStringValue(section.c_str(),"Type",pad==0?"DualShock2":"None")!="DualShock2")continue;
 				const auto prefix=fmt::format("{}-{}/",use_xinput?"XInput":"SDL",pad);
-				for(size_t i=0;i<std::size(pad_keys);++i) {
-					int binding;
+				std::array<int, 24> inputs;
+				for(size_t i=0;i<inputs.size();++i) {
 					const auto key=profile_prefix+"Bind_"+pad_keys[i];
-					if(!jadyx_settings.GetIntValue("Controls",key.c_str(),&binding) || binding<0 || binding>24)continue;
-					if(binding==24)s_base_settings_interface->SetStringValue(section.c_str(),pad_keys[i],"");
-					else {
-						const auto value=prefix+(use_xinput?xinput_bindings[binding]:sdl_bindings[binding]);
-						s_base_settings_interface->SetStringValue(section.c_str(),pad_keys[i],value.c_str());
-					}
+					if(jadyx_settings.GetIntValue("Controls",key.c_str(),&inputs[i]) && inputs[i]>=0 && inputs[i]<=24)continue;
+					// The native defaults map a port only if a controller type was already chosen for it, so port 2
+					// came without a single button. What nobody chose is the same button of the same controller.
+					inputs[i]=s_base_settings_interface->GetStringValue(section.c_str(),pad_keys[i],"").empty()?static_cast<int>(i):-1;
 				}
+				UWPHost::SetHubPadBindings(*s_base_settings_interface,pad,inputs);
+				for(const char* motor:{"LargeMotor","SmallMotor"})
+					if(s_base_settings_interface->GetStringValue(section.c_str(),motor,"").empty())
+						s_base_settings_interface->SetStringValue(section.c_str(),motor,(prefix+motor).c_str());
 				// The frontend indices encode native PS2 target names and physical triggers.
 				for(unsigned macro=1;macro<=16;++macro){
 					const auto native=fmt::format("Macro{}",macro);
