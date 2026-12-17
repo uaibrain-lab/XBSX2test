@@ -65,7 +65,8 @@ typedef enum UaiBrainPs2MenuCommandV2 {
  UAIBRAIN_PS2_MENU_SWAP_CARDS=9,
  UAIBRAIN_PS2_MENU_LOAD_BACKUP=10,
  UAIBRAIN_PS2_MENU_ADJUST_SETTING=11, // slot = quick row * 2 + direction (0 left, 1 right)
- UAIBRAIN_PS2_MENU_EJECT_DISC=12
+ UAIBRAIN_PS2_MENU_EJECT_DISC=12,
+ UAIBRAIN_PS2_MENU_LIST_STATES=13 // LOAD_SLOT also accepts slot 0: the state saved on exit
 } UaiBrainPs2MenuCommandV2;
 typedef enum UaiBrainPs2MenuResultV2 {
  UAIBRAIN_PS2_MENU_IDLE=0,
@@ -109,6 +110,15 @@ UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_mapping_v1(uint32_t state, co
 // Same pending/result protocol, VM paused. Connects the DualShock 2 of port 1 or 2 and gives it
 // the 24 physical inputs (0..23, 24 = none) for the running session. The host stores them.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_bind_pad_v1(int port, const signed char* inputs, uint32_t count);
+// Save states as a list with pictures, drawn over the paused game. UAIBRAIN_PS2_MENU_LIST_STATES reads it first.
+// State numbers: 0 the one saved on exit, 1..10 the slots, 11..20 the previous version of each slot.
+// view: bit 0 visible; 1..2 list (0 load: states 0..10, 1 save: 1..10, 2 load previous: 11..20);
+// 3..7 selected row; 8 asking for confirmation; 9 the chosen one is empty. Zero hides and frees the pictures.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_states_view_v1(uint32_t view);
+// Bit n: state n exists, as of the last listing.
+UAIBRAIN_PS2_CORE_ENTRY uint32_t uaibrain_ps2_core_menu_states_used_v1(void);
+// Why the last save or load failed, UTF-8. Returns its length, 0 = no reason known.
+UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_menu_error_v1(char* output, uint32_t capacity);
 // Create an exclusively owned sparse HDD image in the host library's LocalFolder.
 UAIBRAIN_PS2_CORE_ENTRY int uaibrain_ps2_core_create_hdd_v2(const wchar_t* filename, unsigned gib);
 // Library-only card operations; no overwrite, no active VM.

@@ -482,6 +482,7 @@ int uaibrain_ps2_core_release_v2(void){
   AraraAchievementMemory::Clear();
   ImGuiManager::SetEmbeddedMenuSnapshot(0);
   ImGuiManager::SetEmbeddedMapping(0,{});
+  ImGuiManager::SetEmbeddedStatesView(0);
   s_menu_result.store(UAIBRAIN_PS2_MENU_IDLE,std::memory_order_release);
   s_window_bound=false;
   s_attached.store(false,std::memory_order_release);
@@ -499,10 +500,11 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
  try {
   if(!ui_thread())return 0;
   if(command==UAIBRAIN_PS2_MENU_CHANGE_DISC || command<UAIBRAIN_PS2_MENU_PAUSE ||
-     command>UAIBRAIN_PS2_MENU_EJECT_DISC)return 0;
+     command>UAIBRAIN_PS2_MENU_LIST_STATES)return 0;
   if(command==UAIBRAIN_PS2_MENU_ADJUST_SETTING && (slot<0 || slot>=96))return 0;
   if((command==UAIBRAIN_PS2_MENU_SAVE_SLOT || command==UAIBRAIN_PS2_MENU_LOAD_SLOT ||
-      command==UAIBRAIN_PS2_MENU_LOAD_BACKUP) && (slot<1||slot>10))return 0;
+      command==UAIBRAIN_PS2_MENU_LOAD_BACKUP) &&
+     (slot<(command==UAIBRAIN_PS2_MENU_LOAD_SLOT?0:1)||slot>10))return 0;
   return submit_menu([command,slot]()->int{
    const auto state=VMManager::GetState();
    if(command==UAIBRAIN_PS2_MENU_PAUSE || command==UAIBRAIN_PS2_MENU_RESUME){
@@ -516,9 +518,14 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
    switch(command){
     case UAIBRAIN_PS2_MENU_SAVE_SLOT:{
      bool failed=false;
+     ImGuiManager::SetEmbeddedMenuError({});
      // Synchronous compression on CPU thread: success means the native write returned.
      VMManager::WaitForSaveStateFlush();
-     VMManager::SaveStateToSlot(slot,false,[&failed](const std::string&){failed=true;});
+     VMManager::SaveStateToSlot(slot,false,[&failed](const std::string& reason){
+      failed=true;
+      ImGuiManager::SetEmbeddedMenuError(reason);
+     });
+     ImGuiManager::ListEmbeddedStates(); // Also after a failure: the previous state may have become the backup.
      return failed?UAIBRAIN_PS2_MENU_FAILED:UAIBRAIN_PS2_MENU_SUCCEEDED;
     }
     case UAIBRAIN_PS2_MENU_LOAD_SLOT:
@@ -526,9 +533,15 @@ int uaibrain_ps2_core_menu_submit_v2(int command,int slot){
 
      VMManager::WaitForSaveStateFlush();
      Error error;
-     return VMManager::LoadStateFromSlot(slot,command==UAIBRAIN_PS2_MENU_LOAD_BACKUP,&error)
-       ?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
+     // The native name for a negative slot is the state saved on exit.
+     const bool loaded=VMManager::LoadStateFromSlot(slot?slot:-1,command==UAIBRAIN_PS2_MENU_LOAD_BACKUP,&error);
+     ImGuiManager::SetEmbeddedMenuError(loaded?std::string():error.GetDescription());
+     return loaded?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     }
+    case UAIBRAIN_PS2_MENU_LIST_STATES:
+     VMManager::WaitForSaveStateFlush();
+     ImGuiManager::SetEmbeddedMenuError({});
+     return ImGuiManager::ListEmbeddedStates()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     case UAIBRAIN_PS2_MENU_RESET:
      return VMManager::RequestReset()?UAIBRAIN_PS2_MENU_SUCCEEDED:UAIBRAIN_PS2_MENU_FAILED;
     case UAIBRAIN_PS2_MENU_TOGGLE_LIMITER:
@@ -649,6 +662,34 @@ int uaibrain_ps2_core_menu_mapping_v1(uint32_t state,const signed char* inputs,u
     if(VMManager::GetState()==VMState::Paused && MTGS::IsOpen())MTGS::PresentCurrentFrame();
    });
   return 1;
+ } catch(...) {return 0;}
+}
+
+int uaibrain_ps2_core_menu_states_view_v1(uint32_t view){
+ try {
+  if(!ui_thread() || !ready())return 0;
+  if(ImGuiManager::SetEmbeddedStatesView(view) && VMManager::HasValidVM())
+   g_emu_thread->queueEmbeddedCommand([hide=view==0](){
+    if(!MTGS::IsOpen())return;
+    if(hide)ImGuiManager::ClearEmbeddedStates();
+    if(VMManager::GetState()==VMState::Paused)MTGS::PresentCurrentFrame();
+   });
+  return 1;
+ } catch(...) {return 0;}
+}
+
+uint32_t uaibrain_ps2_core_menu_states_used_v1(void){
+ return ImGuiManager::EmbeddedStatesUsed();
+}
+
+int uaibrain_ps2_core_menu_error_v1(char* output,uint32_t capacity){
+ try {
+  if(!output || !capacity)return 0;
+  const std::string reason=ImGuiManager::EmbeddedMenuError();
+  const size_t length=std::min<size_t>(reason.size(),capacity-1);
+  std::memcpy(output,reason.data(),length);
+  output[length]='\0';
+  return static_cast<int>(length);
  } catch(...) {return 0;}
 }
 

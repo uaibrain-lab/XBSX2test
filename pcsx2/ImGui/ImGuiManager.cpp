@@ -14,6 +14,7 @@
 #include "Input/InputManager.h"
 #include "MTGS.h"
 #include "PerformanceMetrics.h"
+#include "SaveState.h"
 #include "Recording/InputRecording.h"
 #include "VMManager.h"
 
@@ -34,6 +35,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <deque>
 #include <mutex>
 #include <unordered_map>
@@ -225,6 +227,10 @@ bool ImGuiManager::InitializeFullscreenUI()
 	return s_fullscreen_ui_was_initialized;
 }
 
+#ifdef WINRT_XBOX
+static void DestroyEmbeddedStates();
+#endif
+
 void ImGuiManager::Shutdown(bool clear_state)
 {
 	DestroySoftwareCursorTextures();
@@ -232,6 +238,9 @@ void ImGuiManager::Shutdown(bool clear_state)
 	FullscreenUI::Shutdown(clear_state);
 	ImGuiFullscreen::SetFont(nullptr);
 	SaveStateSelectorUI::DestroyTextures();
+#ifdef WINRT_XBOX
+	DestroyEmbeddedStates();
+#endif
 	if (clear_state)
 		s_fullscreen_ui_was_initialized = false;
 
@@ -1085,6 +1094,111 @@ bool ImGuiManager::SetEmbeddedMapping(u32 state, const std::array<signed char, 2
 	return changed;
 }
 
+// States of the running game: 0 saved on exit, 1..10 the slots, 11..20 the previous version of each.
+struct EmbeddedState
+{
+	bool used = false;
+	std::string when;
+	u32 width = 0, height = 0;
+	std::vector<u32> pixels; // Only until the picture is on the GPU.
+	std::unique_ptr<GSTexture> picture;
+};
+using EmbeddedStates = std::array<EmbeddedState, 21>;
+static EmbeddedStates s_embedded_states; // GS thread only.
+static std::atomic<u32> s_embedded_states_used{0};
+static std::atomic<u32> s_embedded_states_view{0};
+static std::mutex s_embedded_menu_error_mutex;
+static std::string s_embedded_menu_error;
+
+static void ReplaceEmbeddedStates(EmbeddedStates states)
+{
+	for (EmbeddedState& state : s_embedded_states)
+	{
+		if (state.picture)
+			g_gs_device->Recycle(state.picture.release());
+	}
+	s_embedded_states = std::move(states);
+	for (EmbeddedState& state : s_embedded_states)
+	{
+		if (state.pixels.empty())
+			continue;
+		state.picture.reset(g_gs_device->CreateTexture(state.width, state.height, 1, GSTexture::Format::Color));
+		if (state.picture && !state.picture->Update(GSVector4i(0, 0, state.width, state.height), state.pixels.data(), sizeof(u32) * state.width))
+			g_gs_device->Recycle(state.picture.release());
+		state.pixels = {};
+	}
+}
+
+static void DestroyEmbeddedStates()
+{
+	ReplaceEmbeddedStates({});
+}
+
+bool ImGuiManager::ListEmbeddedStates()
+{
+	if (!VMManager::HasValidVM() || !MTGS::IsOpen())
+		return false;
+	const std::string serial = VMManager::GetDiscSerial();
+	const u32 crc = VMManager::GetDiscCRC();
+	auto states = std::make_shared<EmbeddedStates>(); // The GS queue copies its functions.
+	u32 used = 0;
+	for (u32 i = 0; i < states->size(); i++)
+	{
+		const std::string path = VMManager::GetSaveStateFileName(serial.c_str(), crc,
+			i == 0 ? -1 : static_cast<s32>(i > 10 ? i - 10 : i), i > 10);
+		FILESYSTEM_STAT_DATA sd;
+		if (path.empty() || !FileSystem::StatFile(path.c_str(), &sd))
+			continue;
+		EmbeddedState& state = (*states)[i];
+		state.used = true;
+		used |= 1u << i;
+		const std::time_t modified = sd.ModificationTime;
+		std::tm local = {};
+#ifdef _MSC_VER
+		localtime_s(&local, &modified);
+#else
+		localtime_r(&modified, &local);
+#endif
+		char when[32];
+		if (std::strftime(when, sizeof(when), "%d/%m/%Y  %H:%M", &local))
+			state.when = when;
+		if (!SaveState_ReadScreenshot(path, &state.width, &state.height, &state.pixels) ||
+			state.pixels.size() < static_cast<size_t>(state.width) * state.height)
+			state.pixels.clear(); // Still listed by its date.
+	}
+	MTGS::RunOnGSThread([states]() { ReplaceEmbeddedStates(std::move(*states)); });
+	s_embedded_states_used.store(used, std::memory_order_release);
+	return true;
+}
+
+void ImGuiManager::ClearEmbeddedStates()
+{
+	MTGS::RunOnGSThread([]() { ReplaceEmbeddedStates({}); });
+	s_embedded_states_used.store(0, std::memory_order_release);
+}
+
+bool ImGuiManager::SetEmbeddedStatesView(u32 view)
+{
+	return s_embedded_states_view.exchange(view, std::memory_order_acq_rel) != view;
+}
+
+u32 ImGuiManager::EmbeddedStatesUsed()
+{
+	return s_embedded_states_used.load(std::memory_order_acquire);
+}
+
+void ImGuiManager::SetEmbeddedMenuError(std::string reason)
+{
+	std::lock_guard lock(s_embedded_menu_error_mutex);
+	s_embedded_menu_error = std::move(reason);
+}
+
+std::string ImGuiManager::EmbeddedMenuError()
+{
+	std::lock_guard lock(s_embedded_menu_error_mutex);
+	return s_embedded_menu_error;
+}
+
 // Draw only; controller events and commands belong to the Arara host.
 static void DrawEmbeddedMenu()
 {
@@ -1092,7 +1206,6 @@ static void DrawEmbeddedMenu()
 	if (!(snapshot & 1u) || !VMManager::HasValidVM() || !s_standard_font)
 		return;
 	const unsigned selected = ((snapshot >> 1) & 7u) | ((snapshot >> 10) & 8u);
-	const unsigned slot = (snapshot >> 4) & 15u;
 	const unsigned notice = (snapshot >> 8) & 7u;
 	const unsigned language = (snapshot >> 11) & 3u;
 	const unsigned detail = (snapshot >> 15) & 3u;
@@ -1205,6 +1318,58 @@ static void DrawEmbeddedMenu()
 		draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
 		text(28, 537, view >= 3 ? tr("A Save    X Redo last    B Discard","A Salvar    X Refazer o último    B Descartar","A Guardar    X Repetir el último    B Descartar") :
 			tr("Menu + View Cancel","Menu + View Cancelar","Menu + View Cancelar"), 17, muted);
+		return;
+	}
+	const u32 states_view = s_embedded_states_view.load(std::memory_order_acquire);
+	if (states_view & 1u)
+	{
+		const u32 accent = IM_COL32(139,216,232,255), muted = IM_COL32(173,184,198,255), bright = IM_COL32(245,245,247,255);
+		const unsigned list = (states_view >> 1) & 3u, chosen = (states_view >> 3) & 31u;
+		const unsigned count = list == 0 ? 11u : 10u, base = list == 0 ? 0u : list == 1 ? 1u : 11u;
+		const auto name = [&](unsigned id) -> std::string {
+			return id == 0 ? std::string(tr("Saved on exit","Salvo ao sair","Guardado al salir")) : fmt::format("Slot {}", id > 10 ? id - 10 : id);
+		};
+		const auto picture = [&](const EmbeddedState& state, float px, float py, float w, float h) {
+			const ImVec2 from(x+px*scale,y+py*scale), to(x+(px+w)*scale,y+(py+h)*scale);
+			draw->AddRectFilled(from,to,IM_COL32(10,11,13,255),4*scale);
+			if (state.picture)
+				draw->AddImage(reinterpret_cast<ImTextureID>(state.picture->GetNativeHandle()),from,to);
+		};
+		text(28, 55, list == 1 ? tr("Save state: choose where","Salvar estado: escolha onde","Guardar estado: elige dónde") :
+			list == 2 ? tr("Load the previous version of a slot","Carregar a versão anterior de um slot","Cargar la versión anterior de un slot") :
+			tr("Load state: choose which","Carregar estado: escolha qual","Cargar estado: elige cuál"), 20, muted);
+		const unsigned first = chosen < 5 ? 0u : std::min(chosen - 4u, count - 6u);
+		for (unsigned i = first; i < std::min(first + 6u, count); ++i)
+		{
+			const EmbeddedState& state = s_embedded_states[base + i];
+			const float dy = 92.0f + (i - first) * 63.0f;
+			const ImVec2 from(x+20*scale,y+dy*scale), to(x+680*scale,y+(dy+57)*scale);
+			draw->AddRectFilled(from,to,i==chosen?IM_COL32(48,58,70,255):IM_COL32(29,32,38,255),10*scale);
+			if (i == chosen)
+				draw->AddRect(from,to,IM_COL32(139,216,232,220),10*scale);
+			picture(state, 30, dy + 4.5f, 64, 48);
+			text(110, dy + 7, name(base + i).c_str(), 21, state.used ? bright : muted);
+			text(110, dy + 33, state.used ? state.when.c_str() : tr("Empty","Vazio","Vacío"), 16, muted);
+		}
+		// The chosen one large enough to recognize, beside the list.
+		const EmbeddedState& state = s_embedded_states[std::min<size_t>(base + chosen, s_embedded_states.size() - 1)];
+		draw->AddRectFilled(ImVec2(x+716*scale,y+92*scale),ImVec2(x+1184*scale,y+512*scale),IM_COL32(19,21,24,250),16*scale);
+		draw->AddRect(ImVec2(x+716*scale,y+92*scale),ImVec2(x+1184*scale,y+512*scale),IM_COL32(63,70,82,255),16*scale);
+		picture(state, 730, 106, 440, 330);
+		text(730, 448, name(base + chosen).c_str(), 24);
+		text(730, 480, state.used ? state.when.c_str() : tr("Empty","Vazio","Vacío"), 18, muted);
+		const std::string reason = notice == 3 ? ImGuiManager::EmbeddedMenuError() : std::string();
+		const char* message = (states_view & (1u<<8)) ?
+			(list == 1 ? tr("Press A again to overwrite it","Pressione A de novo para salvar por cima","Pulsa A otra vez para sobrescribir") :
+				tr("Press A again. Progress not saved is lost","Pressione A de novo. O que não foi salvo se perde","Pulsa A otra vez. Lo no guardado se pierde")) :
+			(states_view & (1u<<9)) ? tr("This slot is empty","Este slot está vazio","Este slot está vacío") :
+			reason.empty() ? notices[notice] : reason.c_str();
+		draw->PushClipRect(ImVec2(x+20*scale,y+470*scale),ImVec2(x+680*scale,y+528*scale),true);
+		draw->AddText(s_standard_font, 17*scale, ImVec2(x+28*scale,y+478*scale), accent, message, nullptr, 644*scale);
+		draw->PopClipRect();
+		draw->AddLine(ImVec2(x+24*scale,y+530*scale),ImVec2(x+676*scale,y+530*scale),IM_COL32(63,70,82,255),scale);
+		text(28, 537, list == 1 ? tr("A Save here    B Back    D-pad Navigate","A Salvar aqui    B Voltar    Direcional Navegar","A Guardar aquí    B Volver    Cruceta Navegar") :
+			tr("A Load    B Back    D-pad Navigate","A Carregar    B Voltar    Direcional Navegar","A Cargar    B Volver    Cruceta Navegar"), 17, muted);
 		return;
 	}
 	text(28, 55, quick||(!detail&&category==2)?tr("Settings", "Configurações", "Configuración"):tr("Pause menu", "Menu de pausa", "Menú de pausa"), 20, IM_COL32(173,184,198,255));
@@ -1335,13 +1500,8 @@ static void DrawEmbeddedMenu()
 				else if(id==2)label=tr("Performance indicators","Indicadores de desempenho","Indicadores de rendimiento");
 			}
 			text(42,row_y+11,label,22);
-			if((category==0&&id!=0)||(category==2&&(id==11||id==1||id==2||id==14||id==15)))
+			if((category==0&&id!=0)||(category==1&&id!=9)||(category==2&&(id==11||id==1||id==2||id==14||id==15)))
 				text(650,row_y+12,">",20,id==selected?IM_COL32(139,216,232,255):IM_COL32(173,184,198,255));
-			if (category == 1 && (id == 1 || id == 2 || id == 10))
-			{
-				const auto value = fmt::format("Slot {}", slot);
-				text(500, row_y + 8, value.c_str(), 19);
-			}
 		}
 	}
 	text(28, 478, notices[notice], 17, IM_COL32(220, 225, 235, 255));

@@ -2149,7 +2149,7 @@ bool VMManager::LoadStateFromSlot(s32 slot, bool backup, Error* error)
 			fmt::format(TRANSLATE_FS("VMManager", "Loaded state from backup slot {}."), slot),
 			Host::OSD_QUICK_DURATION);
 	}
-	else
+	else if (slot >= 0) // A negative slot is the state saved on exit, which has no number to show.
 	{
 		Host::AddIconOSDMessage("LoadStateFromSlot", ICON_FA_FOLDER_OPEN,
 			fmt::format(TRANSLATE_FS("VMManager", "Loaded state from slot {}."), slot),
