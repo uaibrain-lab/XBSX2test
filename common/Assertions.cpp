@@ -6,6 +6,8 @@
 #include "HostSys.h"
 #include "Threading.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
 
 #ifdef _WIN32
@@ -81,6 +83,14 @@ void pxOnAssertFail(const char* file, int line, const char* func, const char* ms
 {
 	std::unique_lock guard(s_assertion_failed_mutex);
 
+#ifdef WINRT_XBOX
+	// Arara hosts this engine in its own process. Its handler logs the stack and starts the app again in the
+	// library; ending the process here closed everything without a word. No thread is frozen: one of them
+	// is the one that restarts.
+	std::fprintf(stderr, "%s:%d: assertion failed in function %s: %s\n", file, line, func, msg);
+	std::fflush(stderr);
+	std::abort();
+#else
 	void* handle;
 	FreezeThreads(&handle);
 
@@ -117,4 +127,5 @@ void pxOnAssertFail(const char* file, int line, const char* func, const char* ms
 #endif
 
 	ResumeThreads(handle);
+#endif
 }
