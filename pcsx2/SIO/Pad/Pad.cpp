@@ -4,6 +4,7 @@
 #include "Host.h"
 #include "Input/InputManager.h"
 #include "SIO/Pad/Pad.h"
+#include "SIO/Pad/MenuChordFilter.h"
 #include "SIO/Pad/PadDualshock2.h"
 #include "SIO/Pad/PadGuitar.h"
 #include "SIO/Pad/PadJogcon.h"
@@ -58,6 +59,9 @@ namespace Pad
 
 	bool mtapPort0LastState;
 	bool mtapPort1LastState;
+
+	static std::array<MenuChordFilter, NUM_CONTROLLER_PORTS> s_menu_chords;
+	static bool s_host_owns_menu = false; ///< Running inside Arara.
 } // namespace Pad
 
 bool Pad::Initialize()
@@ -90,6 +94,8 @@ std::optional<u32> Pad::ControllerInfo::GetBindIndex(const std::string_view name
 void Pad::LoadConfig(const SettingsInterface& si)
 {
 	s_macro_buttons = {};
+	s_menu_chords = {};
+	s_host_owns_menu = si.GetBoolValue("Jadyx", "Embedded", false);
 
 	const bool mtapPort0Changed = EmuConfig.Pad.MultitapPort0_Enabled != Pad::mtapPort0LastState;
 	const bool mtapPort1Changed = EmuConfig.Pad.MultitapPort1_Enabled != Pad::mtapPort1LastState;
@@ -571,6 +577,16 @@ void Pad::SetControllerState(u32 controller, u32 bind, float value)
 {
 	if (controller >= NUM_CONTROLLER_PORTS)
 		return;
+
+	if (s_host_owns_menu && s_controllers[controller]->GetType() == ControllerType::DualShock2 &&
+		(bind == PadDualshock2::Inputs::PAD_START || bind == PadDualshock2::Inputs::PAD_SELECT))
+	{
+		MenuChordFilter& chord = s_menu_chords[controller];
+		chord.Update(bind == PadDualshock2::Inputs::PAD_START, value);
+		s_controllers[controller]->Set(PadDualshock2::Inputs::PAD_SELECT, chord.Select());
+		s_controllers[controller]->Set(PadDualshock2::Inputs::PAD_START, chord.Start());
+		return;
+	}
 
 	s_controllers[controller]->Set(bind, value);
 }
